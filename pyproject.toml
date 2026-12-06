@@ -3,7 +3,12 @@ name = "didban-sanat-analysis-humans"
 version = "0.1.0"
 description = "A modular computer vision system for human analysis, tracking, and clothing segmentation."
 requires-python = ">=3.12,<3.13"
-dependencies = ["numpy>=2,<3", "pyyaml>=6,<7"]
+dependencies = [
+    "numpy>=2,<3",
+    "pyyaml>=6,<7",
+    "supervision>=0.32.3",
+    "trackers>=2.7.1",
+]
 
 [project.optional-dependencies]
 inference = [
