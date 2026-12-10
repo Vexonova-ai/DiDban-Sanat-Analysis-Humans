@@ -12,6 +12,7 @@ inference = [
 ]
 
 [dependency-groups]
+vision-tests = ["opencv-python>=4.10,<5"]
 dev = ["pytest>=8,<10", "pytest-cov>=6,<8", "ruff>=0.11,<1"]
 
 [tool.uv]
