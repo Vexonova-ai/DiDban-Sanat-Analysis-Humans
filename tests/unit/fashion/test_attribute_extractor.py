@@ -1,4 +1,3 @@
-
 """Tests for the AttributeExtractor class."""
 
 import numpy as np
@@ -51,9 +50,7 @@ def test_extract_uses_custom_threshold() -> None:
     masks = {"shirt": np.array([[True, False], [False, False]])}
 
     image = np.zeros((2, 2, 3), dtype=np.uint8)
-    attributes = AttributeExtractor(presence_threshold=0.5).extract(
-        image, masks
-    )
+    attributes = AttributeExtractor(presence_threshold=0.5).extract(image, masks)
 
     assert attributes["shirt_present"] is False
     assert attributes["shirt_coverage"] == 0.25
@@ -104,9 +101,7 @@ def test_rejects_non_dictionary_masks() -> None:
 def test_rejects_non_numpy_mask() -> None:
     """Test rejection of masks that are not NumPy arrays."""
     with pytest.raises(InvalidFrameError):
-        AttributeExtractor().extract(
-            create_image(), {"pants": [[True, False]]}
-        )
+        AttributeExtractor().extract(create_image(), {"pants": [[True, False]]})
 
 
 def test_rejects_non_boolean_mask() -> None:
@@ -153,4 +148,3 @@ def test_rejects_invalid_label() -> None:
             create_image(),
             {"": np.zeros((4, 4), dtype=bool)},
         )
-

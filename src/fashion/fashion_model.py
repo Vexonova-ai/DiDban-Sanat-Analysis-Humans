@@ -1,4 +1,3 @@
-
 """Run human parsing inference using a pretrained SegFormer model."""
 
 import numpy as np
@@ -60,9 +59,7 @@ class FashionModel(IFashionModel):
                 self.device = "cuda" if torch.cuda.is_available() else "cpu"
 
             self.processor = AutoImageProcessor.from_pretrained(self.MODEL_ID)
-            self.model = AutoModelForSemanticSegmentation.from_pretrained(
-                self.MODEL_ID
-            )
+            self.model = AutoModelForSemanticSegmentation.from_pretrained(self.MODEL_ID)
 
             self.model.to(self.device)
             self.id2label = self.model.config.id2label
@@ -77,9 +74,7 @@ class FashionModel(IFashionModel):
                 "PyTorch and Transformers are required for fashion inference."
             ) from exc
         except Exception as exc:
-            raise ModelLoadError(
-                "Could not load the pretrained fashion model."
-            ) from exc
+            raise ModelLoadError("Could not load the pretrained fashion model.") from exc
 
     def _prepare_device(self, torch: object) -> None:
         """Configure the inference device and model."""
@@ -95,9 +90,7 @@ class FashionModel(IFashionModel):
             mapping = getattr(config, "id2label", None)
 
             if not mapping:
-                raise ModelLoadError(
-                    "The model must provide a valid config.id2label mapping."
-                )
+                raise ModelLoadError("The model must provide a valid config.id2label mapping.")
 
             self.id2label = mapping
 
@@ -170,8 +163,7 @@ class FashionModel(IFashionModel):
 
             if class_map.shape != person.image.shape[:2]:
                 raise PipelineError(
-                    "Segmentation map dimensions do not match "
-                    "the source person crop."
+                    "Segmentation map dimensions do not match the source person crop."
                 )
 
             masks = self.mask_extractor.extract(
@@ -194,8 +186,6 @@ class FashionModel(IFashionModel):
         except (InvalidFrameError, ModelLoadError, PipelineError):
             raise
         except ImportError as exc:
-            raise ModelLoadError(
-                "PyTorch is required for fashion model inference."
-            ) from exc
+            raise ModelLoadError("PyTorch is required for fashion model inference.") from exc
         except Exception as exc:
             raise PipelineError("Fashion inference failed.") from exc

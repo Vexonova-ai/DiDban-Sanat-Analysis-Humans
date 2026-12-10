@@ -1,4 +1,3 @@
-
 """Extract Boolean category masks from human parsing predictions."""
 
 import numpy as np
@@ -25,9 +24,8 @@ class MaskExtractor:
         masks: dict[str, np.ndarray] = {}
 
         for class_id, label in id2label.items():
-            if (
-                not isinstance(class_id, (int, np.integer))
-                or isinstance(class_id, (bool, np.bool_))
+            if not isinstance(class_id, (int, np.integer)) or isinstance(
+                class_id, (bool, np.bool_)
             ):
                 raise ValueError("Every class ID must be an integer.")
 

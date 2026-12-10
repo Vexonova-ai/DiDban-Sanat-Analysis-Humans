@@ -1,4 +1,3 @@
-
 """Extract supported attributes from human parsing masks."""
 
 import numpy as np
@@ -60,9 +59,7 @@ class AttributeExtractor:
 
             coverage = float(np.count_nonzero(mask) / mask.size)
 
-            attributes[f"{label}_present"] = (
-                coverage >= self.presence_threshold
-            )
+            attributes[f"{label}_present"] = coverage >= self.presence_threshold
             attributes[f"{label}_coverage"] = coverage
 
         return attributes

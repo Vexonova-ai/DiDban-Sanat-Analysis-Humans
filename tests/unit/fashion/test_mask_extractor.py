@@ -1,4 +1,3 @@
-
 """Unit tests for the fashion mask extractor."""
 
 import numpy as np
