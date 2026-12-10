@@ -187,6 +187,9 @@ dev = [
     { name = "pytest-cov" },
     { name = "ruff" },
 ]
+vision-tests = [
+    { name = "opencv-python" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -209,6 +212,7 @@ dev = [
     { name = "pytest-cov", specifier = ">=6,<8" },
     { name = "ruff", specifier = ">=0.11,<1" },
 ]
+vision-tests = [{ name = "opencv-python", specifier = ">=4.10,<5" }]
 
 [[package]]
 name = "docstring-parser"
