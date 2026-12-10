@@ -48,9 +48,7 @@ class MaskExtractor:
         unknown_ids = predicted_ids - set(normalized_labels)
 
         if unknown_ids:
-            raise ValueError(
-                f"label_map contains unknown class IDs: {sorted(unknown_ids)}."
-            )
+            raise ValueError(f"label_map contains unknown class IDs: {sorted(unknown_ids)}.")
 
         masks: dict[str, np.ndarray] = {}
 

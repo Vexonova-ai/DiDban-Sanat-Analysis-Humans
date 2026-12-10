@@ -45,24 +45,16 @@ class AttributeExtractor:
 
         for label, mask in masks.items():
             if not isinstance(label, str) or not label.strip():
-                raise InvalidFrameError(
-                    "Every mask label must be a non-empty string."
-                )
+                raise InvalidFrameError("Every mask label must be a non-empty string.")
 
             if not isinstance(mask, np.ndarray):
-                raise InvalidFrameError(
-                    f"Mask '{label}' must be a NumPy array."
-                )
+                raise InvalidFrameError(f"Mask '{label}' must be a NumPy array.")
 
             if mask.ndim != 2 or mask.size == 0:
-                raise InvalidFrameError(
-                    f"Mask '{label}' must be a non-empty 2D array."
-                )
+                raise InvalidFrameError(f"Mask '{label}' must be a non-empty 2D array.")
 
             if mask.dtype != np.bool_:
-                raise InvalidFrameError(
-                    f"Mask '{label}' must have Boolean data type."
-                )
+                raise InvalidFrameError(f"Mask '{label}' must have Boolean data type.")
 
             if mask.shape != image.shape[:2]:
                 raise InvalidFrameError(
@@ -71,10 +63,7 @@ class AttributeExtractor:
 
             coverage = float(np.count_nonzero(mask) / mask.size)
 
-            is_present = (
-                coverage > 0.0
-                and coverage >= self.presence_threshold
-            )
+            is_present = coverage > 0.0 and coverage >= self.presence_threshold
 
             attributes[f"{label}_present"] = is_present
             attributes[f"{label}_coverage"] = coverage

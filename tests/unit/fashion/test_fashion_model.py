@@ -1,4 +1,3 @@
-
 """Unit tests for the FashionModel class."""
 
 import sys
@@ -41,11 +40,7 @@ class FakeModel:
         logits: np.ndarray | None = None,
         fail_transfer: bool = False,
     ) -> None:
-        self.logits = (
-            logits
-            if logits is not None
-            else np.zeros((1, 3, 2, 2), dtype=np.float32)
-        )
+        self.logits = logits if logits is not None else np.zeros((1, 3, 2, 2), dtype=np.float32)
         self.config = SimpleNamespace(
             id2label={
                 0: "Background",
@@ -105,9 +100,7 @@ def install_fake_torch(
     torch = ModuleType("torch")
     torch.__path__ = []
     torch.inference_mode = nullcontext
-    torch.cuda = SimpleNamespace(
-        is_available=lambda: cuda_available
-    )
+    torch.cuda = SimpleNamespace(is_available=lambda: cuda_available)
     torch.argmax = lambda values, dim: np.argmax(values, axis=dim)
 
     nn = ModuleType("torch.nn")
@@ -196,9 +189,7 @@ def test_initialization_rejects_invalid_model_id() -> None:
 
 
 def test_initialization_accepts_custom_model_id() -> None:
-    fashion_model = FashionModel(
-        model_id="organization/custom-model"
-    )
+    fashion_model = FashionModel(model_id="organization/custom-model")
 
     assert fashion_model.model_id == "organization/custom-model"
 

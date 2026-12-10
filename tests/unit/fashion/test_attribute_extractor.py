@@ -43,6 +43,7 @@ def test_extract_detects_absent_category() -> None:
     assert attributes["hat_present"] is False
     assert attributes["hat_coverage"] == 0.0
 
+
 def test_zero_threshold_does_not_mark_empty_mask_as_present() -> None:
     """Test that an empty mask stays absent when the threshold is zero."""
     image = create_image()
@@ -55,6 +56,7 @@ def test_zero_threshold_does_not_mark_empty_mask_as_present() -> None:
 
     assert attributes["hat_present"] is False
     assert attributes["hat_coverage"] == 0.0
+
 
 def test_extract_uses_custom_threshold() -> None:
     """Test custom presence threshold."""

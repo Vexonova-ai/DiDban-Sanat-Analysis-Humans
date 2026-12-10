@@ -1,4 +1,3 @@
-
 """Tests for the MaskExtractor class."""
 
 import numpy as np
