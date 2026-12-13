@@ -39,6 +39,8 @@ class MaskExtractor:
             if not isinstance(label, str) or not label.strip():
                 raise ValueError("Every category label must be a non-empty string.")
 
+            if class_id < 0:
+                raise ValueError("Class IDs must be nonnegative.")
             normalized_labels[int(class_id)] = label.strip()
 
         if len(set(normalized_labels.values())) != len(normalized_labels):

@@ -139,9 +139,9 @@ def test_rejects_empty_mask_array() -> None:
     """Test rejection of masks without pixels."""
     mask = np.zeros((0, 2), dtype=bool)
 
-    with pytest.raises(InvalidFrameError):
+    with pytest.raises(InvalidFrameError, match="Mask.*non-empty"):
         AttributeExtractor().extract(
-            np.zeros((0, 2, 3), dtype=np.uint8),
+            create_image(),
             {"pants": mask},
         )
 

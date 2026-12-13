@@ -1,5 +1,8 @@
 """Additional acceptance tests for the supplied fashion guide."""
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -47,3 +50,22 @@ def test_small_color_region_is_unknown() -> None:
 def test_minimum_color_pixel_validation(count: object) -> None:
     with pytest.raises(ValueError, match="min_pixels"):
         AttributeExtractor(min_pixels=count)
+
+
+def test_absent_categories_survive_storage_boundary(tmp_path: Path) -> None:
+    from src.core.schemas import FashionResult
+    from src.storage.mask_storage import MaskStorage
+    from src.storage.repository import DataStorage
+
+    masks = MaskExtractor().extract(np.zeros((4, 4), dtype=int), {0: "Background", 1: "Shirt"})
+    attrs = AttributeExtractor().extract(np.zeros((4, 4, 3), dtype=np.uint8), masks)
+    store = DataStorage(tmp_path, MaskStorage(tmp_path))
+    store.save(FashionResult(1, 14, masks, attrs))
+    record = json.loads(store.path.read_text())
+    assert record["paths"] == {} and record["attributes"] == {}
+    assert record["person_id"] == 1 and record["frame_id"] == 14
+
+
+def test_negative_model_label_id_rejected() -> None:
+    with pytest.raises(ValueError, match="nonnegative"):
+        MaskExtractor().extract(np.array([[-1]]), {-1: "invalid"})

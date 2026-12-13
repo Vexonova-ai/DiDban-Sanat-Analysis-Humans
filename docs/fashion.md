@@ -34,7 +34,9 @@ Consumers must treat missing labels as absent rather than index every model cate
 
 AttributeExtractor preserves the existing flat JSON-compatible keys LABEL_present
 and LABEL_coverage. Coverage is foreground pixels divided by crop pixels. Presence
-requires positive coverage at least presence_threshold (default 0.01). Optional
+requires positive coverage at least presence_threshold (default 0.01).
+This threshold is a pixel-area ratio, not segmentation confidence; its default is
+not tuned and can suppress small regions such as glasses or belts. Optional
 colors=True adds LABEL_color using coarse masked HSV votes. Regions smaller than
 min_pixels (default 20) return unknown. This is an appearance heuristic sensitive to
 lighting, shadows and multicolored garments; ties use a deterministic bin order.
@@ -95,8 +97,8 @@ smoke-test measurements, not statistically sampled production benchmarks. CPU an
 differed by a few boundary pixels, so bitwise cross-device reproducibility is not claimed.
 Input, overlay, mask PNGs and full JSON reports remain in ignored local outputs/.
 
-The full local suite passed 105 tests. A separately synchronized lightweight environment
-passed 104 with the real-PyTorch interpolation test skipped as expected. Fashion-only
+The full local suite passed 107 tests. A separately synchronized lightweight environment
+passed 106 with the real-PyTorch interpolation test skipped as expected. Fashion-only
 coverage was 94%; Ruff lint and formatting passed. No dependencies or shared dataclass
 fields were changed. The checkpoint processor emits upstream warnings about its slow
 processor default and an ignored legacy reduce_labels argument; both execution paths
