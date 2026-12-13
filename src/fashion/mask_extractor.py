@@ -4,16 +4,16 @@ import numpy as np
 
 
 class MaskExtractor:
-    """Extract a stable set of category masks from a segmentation map."""
+    """Extract present category masks from a segmentation map."""
 
     def extract(
         self,
         label_map: np.ndarray,
         id2label: dict[int, str],
     ) -> dict[str, np.ndarray]:
-        """Return one crop-sized Boolean mask for every foreground category.
+        """Return one crop-sized Boolean mask for each present foreground category.
 
-        Categories absent from the prediction are included as all-False masks.
+        Absent categories are omitted; an all-background prediction returns an empty dict.
         Background is excluded. Unknown class IDs are rejected.
         """
         if not isinstance(label_map, np.ndarray) or label_map.ndim != 2:
@@ -53,7 +53,7 @@ class MaskExtractor:
         masks: dict[str, np.ndarray] = {}
 
         for class_id, label in normalized_labels.items():
-            if label.lower() == "background":
+            if label.lower() == "background" or class_id not in predicted_ids:
                 continue
 
             masks[label] = label_map == class_id

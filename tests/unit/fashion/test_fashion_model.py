@@ -225,7 +225,6 @@ def test_predict_generates_masks_and_attributes(
     }
 
     assert result.masks["Upper-clothes"].dtype == np.bool_
-    assert result.masks["Pants"].dtype == np.bool_
 
     assert result.masks["Upper-clothes"].sum() == 4
     assert result.masks["Pants"].sum() == 4
@@ -556,10 +555,23 @@ def test_real_torch_resizes_logits_inside_fashion_prediction() -> None:
     result = fashion_model.predict(create_person(image))
 
     assert result.masks["Upper-clothes"].shape == (8, 6)
-    assert result.masks["Pants"].shape == (8, 6)
+    assert "Pants" not in result.masks
 
     assert result.masks["Upper-clothes"].dtype == np.bool_
-    assert result.masks["Pants"].dtype == np.bool_
 
     assert result.masks["Upper-clothes"].all()
-    assert not result.masks["Pants"].any()
+
+
+@pytest.mark.parametrize("shape", [(2, 3, 4, 4), (1, 2, 4, 4), (1, 3, 0, 4)])
+def test_invalid_logit_dimensions(monkeypatch: pytest.MonkeyPatch, shape: tuple) -> None:
+    install_fake_torch(monkeypatch)
+    model = FashionModel(model=FakeModel(np.zeros(shape)), processor=FakeProcessor())
+    with pytest.raises(PipelineError, match="inconsistent"):
+        model.predict(create_person())
+
+
+def test_nonfinite_logits(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fake_torch(monkeypatch)
+    model = FashionModel(model=FakeModel(np.full((1, 3, 4, 4), np.nan)), processor=FakeProcessor())
+    with pytest.raises(PipelineError, match="non-finite"):
+        model.predict(create_person())

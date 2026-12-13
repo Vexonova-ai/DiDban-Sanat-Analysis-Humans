@@ -8,7 +8,9 @@ from src.core.exceptions import InvalidFrameError
 class AttributeExtractor:
     """Calculate presence and coverage attributes for clothing categories."""
 
-    def __init__(self, presence_threshold: float = 0.01) -> None:
+    def __init__(
+        self, presence_threshold: float = 0.01, *, colors: bool = False, min_pixels: int = 20
+    ) -> None:
         """Initialize the extractor with a configurable presence threshold."""
         if (
             not isinstance(presence_threshold, (int, float))
@@ -17,13 +19,17 @@ class AttributeExtractor:
         ):
             raise ValueError("presence_threshold must be between 0 and 1.")
 
+        if type(min_pixels) is not int or min_pixels < 1:
+            raise ValueError("min_pixels must be a positive integer.")
+        self.colors = colors
+        self.min_pixels = min_pixels
         self.presence_threshold = float(presence_threshold)
 
     def extract(
         self,
         image: np.ndarray,
         masks: dict[str, np.ndarray],
-    ) -> dict[str, bool | float]:
+    ) -> dict[str, bool | float | str]:
         """Calculate presence and coverage for every category mask.
 
         Coverage is the fraction of image pixels set to True.
@@ -41,7 +47,7 @@ class AttributeExtractor:
         if not isinstance(masks, dict):
             raise InvalidFrameError("masks must be a dictionary.")
 
-        attributes: dict[str, bool | float] = {}
+        attributes: dict[str, bool | float | str] = {}
 
         for label, mask in masks.items():
             if not isinstance(label, str) or not label.strip():
@@ -67,5 +73,39 @@ class AttributeExtractor:
 
             attributes[f"{label}_present"] = is_present
             attributes[f"{label}_coverage"] = coverage
+            if self.colors:
+                attributes[f"{label}_color"] = self._color(image[mask])
 
         return attributes
+
+    def _color(self, pixels: np.ndarray) -> str:
+        """Estimate a coarse masked HSV color; this is not a learned attribute."""
+        if len(pixels) < self.min_pixels:
+            return "unknown"
+        import cv2
+
+        hsv = cv2.cvtColor(pixels.reshape(-1, 1, 3), cv2.COLOR_BGR2HSV).reshape(-1, 3)
+        votes = np.full(len(pixels), 10, dtype=np.int64)
+        dark = hsv[:, 2] < 50
+        neutral = hsv[:, 1] < 40
+        votes[dark] = 8
+        votes[~dark & neutral & (hsv[:, 2] >= 200)] = 9
+        chromatic = ~dark & ~neutral
+        votes[chromatic] = ((hsv[chromatic, 0].astype(int) + 10) % 180) // 20
+        names = [
+            "red",
+            "orange",
+            "yellow",
+            "green",
+            "green",
+            "cyan",
+            "blue",
+            "purple",
+            "black",
+            "white",
+            "gray",
+        ]
+        # The last hue bin wraps around magenta, not the achromatic black bin.
+        votes[chromatic & (votes == 8)] = 11
+        names.append("pink")
+        return names[int(np.bincount(votes, minlength=len(names)).argmax())]

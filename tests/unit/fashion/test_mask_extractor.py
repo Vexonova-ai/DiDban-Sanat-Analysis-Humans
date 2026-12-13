@@ -28,15 +28,14 @@ def test_extract_returns_all_foreground_categories(extractor):
     )
 
 
-def test_extract_keeps_absent_foreground_category(extractor):
+def test_extract_omits_absent_foreground_category(extractor):
     label_map = np.zeros((2, 2), dtype=np.int64)
     masks = extractor.extract(
         label_map,
         {0: "background", 1: "upper-clothes"},
     )
 
-    assert "upper-clothes" in masks
-    assert not masks["upper-clothes"].any()
+    assert masks == {}
 
 
 def test_extract_rejects_invalid_label_map(extractor):

@@ -23,6 +23,10 @@ class FashionModel(IFashionModel):
         processor: Any = None,
         device: str | None = "auto",
         model_id: str = MODEL_ID,
+        *,
+        attributes: AttributeExtractor | None = None,
+        revision: str | None = None,
+        local_files_only: bool = False,
     ) -> None:
         """Configure lazy model loading and feature extractors."""
         if (model is None) != (processor is None):
@@ -37,6 +41,8 @@ class FashionModel(IFashionModel):
             raise ValueError("device must be 'auto', 'cpu', 'cuda', or None.")
 
         self.model_id = model_id.strip()
+        self.revision = revision
+        self.local_files_only = local_files_only
         self._device_request = "auto" if device is None else device.lower()
 
         self._provided_model = model
@@ -49,7 +55,7 @@ class FashionModel(IFashionModel):
         self._prepared = False
 
         self.mask_extractor = MaskExtractor()
-        self.attribute_extractor = AttributeExtractor()
+        self.attribute_extractor = attributes if attributes is not None else AttributeExtractor()
 
     @staticmethod
     def _validate_image(image: np.ndarray) -> None:
@@ -129,8 +135,13 @@ class FashionModel(IFashionModel):
                     AutoModelForSemanticSegmentation,
                 )
 
-                processor = AutoImageProcessor.from_pretrained(self.model_id)
-                model = AutoModelForSemanticSegmentation.from_pretrained(self.model_id)
+                options = {}
+                if self.revision is not None:
+                    options["revision"] = self.revision
+                if self.local_files_only:
+                    options["local_files_only"] = True
+                processor = AutoImageProcessor.from_pretrained(self.model_id, **options)
+                model = AutoModelForSemanticSegmentation.from_pretrained(self.model_id, **options)
             else:
                 model = self._provided_model
                 processor = self._provided_processor
@@ -226,6 +237,20 @@ class FashionModel(IFashionModel):
 
                 if logits is None or getattr(logits, "ndim", None) != 4:
                     raise PipelineError("The segmentation model must return 4D logits.")
+
+                if (
+                    logits.shape[0] != 1
+                    or min(logits.shape[1:]) < 1
+                    or set(self.id2label) != set(range(logits.shape[1]))
+                ):
+                    raise PipelineError(
+                        "Logit dimensions and model label mapping are inconsistent."
+                    )
+                finite = (
+                    np.isfinite(logits) if isinstance(logits, np.ndarray) else logits.isfinite()
+                )
+                if not bool(finite.all()):
+                    raise PipelineError("Segmentation logits contain non-finite values.")
 
                 resized_logits = functional.interpolate(
                     logits,
