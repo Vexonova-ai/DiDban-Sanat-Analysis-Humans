@@ -1,4 +1,6 @@
+import math
 from dataclasses import dataclass, fields, replace
+from numbers import Integral, Real
 
 import numpy as np
 import supervision as sv
@@ -57,10 +59,11 @@ class ByteTrackConfig:
     The defaults are practical starting values for the MVP, not tuned on data.
     """
 
-    # NOTE: The selected values may not be optimal, and different values might be more suitable in certain situations.
-    # However, in my opinion, they provide a good starting point for testing the MVP version.
-    # Therefore, these values are currently based on practical assumptions rather than empirical evidence.
-    # Also a function is implemented below for changing its parameters
+    # NOTE: The selected values may not be optimal, and different values might be more
+    # suitable in certain situations. However, in my opinion, they provide a good starting
+    # point for testing the MVP version. Therefore, these values are currently based on
+    # practical assumptions rather than empirical evidence.
+    # Also a function is implemented below for changing its parameters.
 
     lost_track_buffer: int = 60  # library default = 30
     frame_rate: float = 30.0  # library default = 30.0
@@ -95,19 +98,30 @@ def update_config(config: ByteTrackConfig, **kwargs: int | float) -> ByteTrackCo
     return config
 
 
-# Rejects bad values (None, out of range) before they reach ByteTrack.
+# Rejects bad values (None, text, bool, NaN, infinity, non-integer counts, out of range)
+# before they reach ByteTrack.
 def _validate(config: ByteTrackConfig) -> None:
-    """Basic checks on config values."""
-    if config.lost_track_buffer is None or config.lost_track_buffer <= 0:
+    """Check config values; raise ValueError for the first bad one."""
+    for f in fields(config):
+        value = getattr(config, f.name)
+        if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value):
+            raise ValueError(f"{f.name} must be a finite number, got {value!r}")
+
+    for name in ("lost_track_buffer", "minimum_consecutive_frames"):
+        value = getattr(config, name)
+        if not isinstance(value, Integral):
+            raise ValueError(f"{name} must be an integer, got {value!r}")
+
+    if config.lost_track_buffer <= 0:
         raise ValueError("lost_track_buffer must be > 0")
-    if config.frame_rate is None or config.frame_rate <= 0:
+    if config.frame_rate <= 0:
         raise ValueError("frame_rate must be > 0")
-    if config.minimum_consecutive_frames is None or config.minimum_consecutive_frames < 1:
+    if config.minimum_consecutive_frames < 1:
         raise ValueError("minimum_consecutive_frames must be >= 1")
 
     for name in ("track_activation_threshold", "minimum_iou_threshold", "high_conf_det_threshold"):
         value = getattr(config, name)
-        if (value is None) or (not 0.0 <= value <= 1.0):
+        if not 0.0 <= value <= 1.0:
             raise ValueError(f"{name} must be between 0 and 1, got {value}")
 
 
@@ -123,6 +137,15 @@ class PersonTracker(IPersonTracker):
         self._tracker = self._build_tracker()
 
     def _build_tracker(self) -> ByteTrackTracker:
+        """Build a fresh ByteTrack from the current config values.
+
+        Used by both ``__init__`` and ``reset()``, so the config is validated every
+        time, even if someone changed its fields directly.
+
+        Raises:
+            ValueError: If a config value is invalid.
+        """
+        _validate(self._config)
         c = self._config
         return ByteTrackTracker(
             lost_track_buffer=c.lost_track_buffer,
@@ -134,7 +157,11 @@ class PersonTracker(IPersonTracker):
         )
 
     def reset(self) -> None:
-        """Resets the tracker memory for new videos or situations."""
+        """Reset the tracker memory (start of a new video).
+
+        The tracker is rebuilt from the CURRENT values of the config object. If they are
+        invalid, ValueError is raised and the old tracker (with its memory) stays in place.
+        """
         self._tracker = self._build_tracker()
 
     # Main function for tracking and result creation

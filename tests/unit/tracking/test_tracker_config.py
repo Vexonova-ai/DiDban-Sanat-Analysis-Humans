@@ -31,7 +31,11 @@ INVALID_VALUES = [
     ("track_activation_threshold", None),
     ("minimum_iou_threshold", None),
     ("high_conf_det_threshold", None),
+    ("frame_rate", "30"),  # text instead of a number
 ]
+
+NON_FINITE = [float("nan"), float("inf"), float("-inf")]
+ALL_NAMES = list(DEFAULTS)
 
 BOUNDARY_VALUES = [
     ("lost_track_buffer", 1),
@@ -117,3 +121,66 @@ def test_unknown_parameter_name_cancels_the_whole_update():
     with pytest.raises(AttributeError):
         update_config(cfg, frame_rate=65, not_a_param=1)
     assert cfg == ByteTrackConfig()
+
+
+# --------------------------------------------------------------------------- #
+# Non-finite numbers (NaN, infinity): `nan <= 0` is False, so a plain range
+# check lets them through.
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("value", NON_FINITE, ids=["nan", "inf", "-inf"])
+@pytest.mark.parametrize("name", ALL_NAMES)
+def test_non_finite_value_is_rejected_by_update_config(name, value):
+    cfg = ByteTrackConfig()
+    with pytest.raises(ValueError, match=name):
+        update_config(cfg, **{name: value})
+    assert cfg == ByteTrackConfig()  # nothing was changed
+
+
+# --------------------------------------------------------------------------- #
+# Validation must also run when the config does not go through update_config():
+# ByteTrackConfig(...) and direct attribute changes skip it.
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("name, value", INVALID_VALUES)
+def test_constructor_rejects_invalid_config(name, value):
+    cfg = ByteTrackConfig(**{name: value})  # a dataclass does not validate by itself
+    with pytest.raises(ValueError, match=name):
+        PersonTracker(cfg)
+
+
+@pytest.mark.parametrize("value", NON_FINITE, ids=["nan", "inf", "-inf"])
+@pytest.mark.parametrize("name", ALL_NAMES)
+def test_constructor_rejects_non_finite_config(name, value):
+    cfg = ByteTrackConfig(**{name: value})
+    with pytest.raises(ValueError, match=name):
+        PersonTracker(cfg)
+
+
+@pytest.mark.parametrize(
+    "name, value", INVALID_VALUES + [(n, v) for n in ALL_NAMES for v in NON_FINITE]
+)
+def test_reset_rejects_a_config_that_was_broken_after_construction(name, value):
+    cfg = ByteTrackConfig()
+    tracker = PersonTracker(cfg)
+    setattr(cfg, name, value)  # direct change: update_config() is bypassed
+    with pytest.raises(ValueError, match=name):
+        tracker.reset()
+
+
+def test_failed_reset_keeps_the_old_tracker_working():
+    cfg = ByteTrackConfig()
+    tracker = PersonTracker(cfg)
+    old_inner_tracker = tracker._tracker
+    cfg.frame_rate = float("nan")
+
+    with pytest.raises(ValueError):
+        tracker.reset()
+    assert tracker._tracker is old_inner_tracker  # not replaced by a half-built one
+
+    cfg.frame_rate = 30.0  # the user fixes the config ...
+    tracker.reset()  # ... and reset works again
+    assert tracker._tracker is not old_inner_tracker
+
+
+def test_default_config_builds_a_tracker():
+    PersonTracker()
+    PersonTracker(ByteTrackConfig())
