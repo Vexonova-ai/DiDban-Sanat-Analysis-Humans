@@ -18,6 +18,11 @@ INVALID_VALUES = [
     ("lost_track_buffer", -1),
     ("frame_rate", 0),
     ("frame_rate", -30.0),
+    ("frame_rate", True),  # bool is not a real frame rate
+    ("lost_track_buffer", 2.5),  # frame counts must be integers
+    ("lost_track_buffer", 60.0),
+    ("minimum_consecutive_frames", 3.0),
+    ("minimum_iou_threshold", True),
     ("minimum_consecutive_frames", 0),
     ("track_activation_threshold", -0.1),
     ("track_activation_threshold", 1.1),
