@@ -168,6 +168,7 @@ dependencies = [
     { name = "numpy" },
     { name = "pyyaml" },
     { name = "supervision" },
+    { name = "torchreid" },
     { name = "trackers" },
 ]
 
@@ -199,6 +200,7 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6,<7" },
     { name = "supervision", specifier = ">=0.32.3" },
     { name = "torch", marker = "extra == 'inference'", specifier = "==2.9.0" },
+    { name = "torchreid", specifier = ">=0.2.5" },
     { name = "torchvision", marker = "extra == 'inference'", specifier = "==0.24.0" },
     { name = "trackers", specifier = ">=2.7.1" },
     { name = "transformers", marker = "extra == 'inference'", specifier = ">=4.45,<5" },
@@ -1059,6 +1061,12 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/66/11/c1c5ba6691cda6279087c35bd626536e4fd29521fe740abf5008377a9a02/torch-2.9.0-cp312-cp312-win_amd64.whl", hash = "sha256:4582b162f541651f0cb184d3e291c05c2f556c7117c64a9873e2ee158d40062b", size = 109280887, upload-time = "2025-10-15T15:46:26.228Z" },
     { url = "https://files.pythonhosted.org/packages/dd/5f/b85bd8c05312d71de9402bf5868d217c38827cfd09d8f8514e5be128a52b/torch-2.9.0-cp312-none-macosx_11_0_arm64.whl", hash = "sha256:33f58e9a102a91259af289d50525c30323b5c9ae1d31322b6447c0814da68695", size = 74478983, upload-time = "2025-10-15T15:46:39.406Z" },
 ]
+
+[[package]]
+name = "torchreid"
+version = "0.2.5"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/62/9a/d3d8da1d1a8a189b2b2d6f191b21cd7fbdb91a587a9c992bcd9666895284/torchreid-0.2.5.tar.gz", hash = "sha256:bc1055c6fb8444968798708dd13fdad00148e9d7cf3cb18cf52f4b949857fe08", size = 92656, upload-time = "2022-10-16T12:33:29.693Z" }
 
 [[package]]
 name = "torchvision"
