@@ -204,7 +204,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             elif re.fullmatch(r"/api/jobs/[a-f0-9]{32}", path):
                 self._json(self.server.manager.snapshot(path.rsplit("/", 1)[1]))
             elif re.fullmatch(
-                r"/artifacts/[a-f0-9]{32}/(preview.jpg|annotated.webm|report.json|results.zip|person-\d+.jpg)",
+                r"/artifacts/[a-f0-9]{32}/(preview\.jpg|annotated\.webm|report\.json|results\.zip|person-\d+\.jpg)",
                 path,
             ):
                 _, _, key, name = path.split("/")
