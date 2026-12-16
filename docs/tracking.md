@@ -73,6 +73,8 @@ uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
 $env:REID_WEIGHTS_PATH = 'weights/osnet_x1_0_msmt17.pth'
 uv run --no-sync pytest -q tests/unit/tracking/test_reid_model.py -k real_osnet
+$env:RUN_PRETRAINED_INTEGRATION = '1'
+uv run --no-sync pytest -q tests/integration/test_pretrained_tracking.py -o addopts=
 uv run --no-sync python -m scripts.check_tracking authorized-video.mp4 --detector-weights weights/yolov8n.pt --reid-weights weights/osnet_x1_0_msmt17.pth
 ```
 
@@ -87,3 +89,25 @@ Synthetic integration exercises video decoding, injected detection inference,
 real ByteTrack, identity association, confirmation, injected fashion inference,
 rendering and persistence. It proves module compatibility, not detection, ReID or
 parsing accuracy. An authorized labeled video is required for those measurements.
+
+## Verified completion results
+
+On 2026-12-16, the full inference environment passed 437 tests, including the real
+OSNet smoke test. An additional opt-in test passed with real OSNet, ByteTrack,
+identity association, confirmation, cached SegFormer and JSON/mask storage on a
+synthetic crop. The lightweight suite passed 393 tests; tensor-only and pretrained
+tests are explicitly skipped there. Ruff lint and formatting checks pass.
+The original torch 2.9.0+cu128 and torchvision 0.24.0+cu128 remain installed;
+native CPU/CUDA checks passed on the local RTX 4050.
+
+The real checkpoint was the upstream model zoo's MSMT17-combineall OSNet x1.0 file,
+[download source](https://drive.google.com/file/d/1IosIFlLiulGIjwW3H8uMRmx3MzPwf86x/view).
+Its observed SHA-256 is
+`48df972f72887b95cf3b43b3a07c3a7d2398381aea0f9cae64a7ef11d512b727`.
+This records the downloaded artifact, not an independently published checksum.
+Pretrained weights remain local and ignored by Git. The tests emitted upstream
+warnings about optional Cython evaluation and the legacy SegFormer reduce_labels
+setting; both inference checks completed. A real people-video run has not been
+performed, so identity stability and parsing accuracy on deployment video remain
+unmeasured. Local detector weights and an authorized video are still needed for
+the video command.

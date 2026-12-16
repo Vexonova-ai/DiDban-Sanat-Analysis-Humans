@@ -225,6 +225,3 @@ class PersonTracker(IPersonTracker):
             # It becomes meaningful later, in the ReIDModel and IdentityManager stages.
 
         return output
-
-
-# uv run python -m src.tracking.person_tracker

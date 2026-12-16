@@ -94,7 +94,7 @@ def _load_osnet(config: ReIDConfig) -> torch.nn.Module:
     except ImportError as exc:
         raise ImportError(
             "torchreid is required for the real OSNet model but is not installed. "
-            "Ask the team lead to add it to the locked dependencies (uv add + uv lock)."
+            "Install the documented inference extra while preserving the local PyTorch wheels."
         ) from exc
 
     # The classifier is unused in eval mode and may differ between training datasets.
