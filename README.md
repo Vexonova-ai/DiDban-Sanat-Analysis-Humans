@@ -3,10 +3,26 @@
 A modular, local computer vision project for person detection, anonymous within-video
 tracking, clothing segmentation, storage and evaluation.
 
-**Phase 0 provides project infrastructure and shared engineering contracts. Feature implementation is assigned to the engineering team.**
+**A local video-testing dashboard now connects detection, tracking, confirmation,
+clothing analysis and storage.**
 
 The objective is independently testable object-oriented components with SOLID boundaries,
-stable contracts and a reviewed integration workflow. There is no runnable vision application.
+stable contracts and a reviewed integration workflow. The current application processes
+video sequentially in a background job; multi-worker queues remain future work.
+
+## Try the dashboard
+
+With the documented inference environment and local model weights ready:
+
+```powershell
+uv run --no-sync python -m scripts.dashboard
+```
+
+Open **http://127.0.0.1:8765**, choose a video, set a frame limit, and select **Run analysis**.
+Compare original and annotated video, inspect confirmed clothing crops, and download
+the video, masks and JSON report. All uploads and results stay on this computer.
+See [dashboard setup and testing](docs/dashboard.md) for model setup, limitations and
+the exact validation performed. Runtime checks are not real-world accuracy measurements.
 
 ## Future architecture
 
@@ -42,15 +58,15 @@ category and license checks. No model weights are included or downloaded by setu
 ```text
 .github/           CI, issue templates and pull request template
 src/core/          Shared schemas, abstract interfaces and exceptions
-src/detection/     Role 01 package placeholder
-src/tracking/      Role 02 package placeholder
-src/buffer/        Role 02 package placeholder
-src/fashion/       Role 03 package placeholder
-src/pipeline/      Role 04 package placeholder
-src/storage/       Role 05 package placeholder
+src/detection/     Video decoding, person detection and crops
+src/tracking/      ByteTrack, OSNet and anonymous session identities
+src/buffer/        Quality selection and once-per-session confirmation
+src/fashion/       Clothing segmentation and optional colors
+src/pipeline/      Sequential runner and local browser dashboard
+src/storage/       Masks, JSON records, rendering and evaluation
 tests/            Synthetic fixtures, fakes, unit and contract integration tests
 configs/          Provisional pipeline.yaml
-scripts/          Environment diagnostics (no model inference)
+scripts/          Environment diagnostics, inference checks and dashboard launcher
 docs/             Architecture, contracts, setup, ownership and workflow
 data/ weights/ outputs/  Ignored local artifacts, with tracked placeholders
 ```
