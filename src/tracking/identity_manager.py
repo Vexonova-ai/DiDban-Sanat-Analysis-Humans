@@ -189,6 +189,25 @@ class IdentityManager:
         self._latest_frame = -1
         self._dim = None
         self.last_decision = None
+        self._active_tracks: set[int] = set()
+        self._active_frame = -1
+
+    def begin_frame(self, frame_id: int, track_ids: list[int]) -> None:
+        """Reserve every visible track before resolving any crop in a batch.
+
+        This prevents a new track stealing an existing identity when the old
+        owner returns after a gap later in the same frame's iteration order.
+        Call on empty frames as well to expire the in-memory gallery.
+        """
+        frame_id = _as_int(frame_id, "frame_id")
+        ids = [_as_int(tid, "track_id") for tid in track_ids]
+        if frame_id < 0 or frame_id < self._latest_frame or any(tid < 0 for tid in ids):
+            raise ValueError("Frame and track IDs must be nonnegative and ordered")
+        if len(set(ids)) != len(ids):
+            raise ValueError("A frame cannot contain duplicate track IDs")
+        self._forget_stale(frame_id)
+        self._latest_frame = frame_id
+        self._active_frame, self._active_tracks = frame_id, set(ids)
 
     def is_known(self, track_id: int, frame_id: int) -> bool:
         """True if the track already has a person_id (and was not forgotten)."""
@@ -274,7 +293,7 @@ class IdentityManager:
         if not np.all(np.isfinite(vector)):
             raise ValueError("embedding contains NaN or infinity")
         norm = float(np.linalg.norm(vector))
-        if norm < 1e-12:
+        if not math.isfinite(norm) or norm < 1e-12:
             raise ValueError("embedding is all zeros")
         if self._dim is not None and vector.size != self._dim:
             raise ValueError(f"embedding size {vector.size} differs from earlier size {self._dim}")
@@ -350,7 +369,10 @@ class IdentityManager:
         if best_similarity < c.match_threshold:
             return None, decision("new_below_threshold")
         # Active (or just seen) persons take part in the comparison but can never be taken.
-        if gap < c.min_gap_frames:
+        if gap < c.min_gap_frames or (
+            self._active_frame == frame_id
+            and self._persons[best_id].owner_track in self._active_tracks
+        ):
             return None, decision("new_best_is_active")
         # Ambiguous: another known person looks almost as similar.
         if runner_up is not None and best_similarity - runner_up < c.ambiguity_margin:

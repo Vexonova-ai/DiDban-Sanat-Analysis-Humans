@@ -1,13 +1,15 @@
 import os
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
-import torch
-from torch import nn
 
-from src.tracking import reid_model
-from src.tracking.reid_model import ReIDConfig, ReIDModel
+torch = pytest.importorskip("torch", reason="requires the local inference environment")
+from torch import nn  # noqa: E402
+
+from src.tracking import reid_model  # noqa: E402
+from src.tracking.reid_model import ReIDConfig, ReIDModel  # noqa: E402
 
 
 def small_config(**overrides) -> ReIDConfig:
@@ -242,10 +244,43 @@ def test_missing_weights_file_is_reported():
         ReIDModel(small_config(weights_path="does/not/exist.pth"))
 
 
-def test_missing_torchreid_gives_a_clear_error(monkeypatch):
-    monkeypatch.setitem(sys.modules, "torchreid", None)  # makes `import torchreid` fail
-    with pytest.raises(ImportError, match="torchreid"):
+def test_missing_checkpoint_never_triggers_a_download():
+    with pytest.raises(FileNotFoundError):
         ReIDModel(small_config())
+
+
+@pytest.mark.parametrize("invalid", [False, True])
+def test_checkpoint_requires_complete_feature_weights(tmp_path, monkeypatch, invalid):
+    net = Recorder()
+    checkpoint = {"module." + key: value for key, value in net.state_dict().items()}
+    if invalid:
+        checkpoint.pop("module.layer.weight")
+    path = tmp_path / "weights.pth"
+    torch.save({"state_dict": checkpoint}, path)
+    calls = []
+
+    def build(**kwargs):
+        calls.append(kwargs)
+        return Recorder()
+
+    monkeypatch.setitem(
+        sys.modules, "torchreid", SimpleNamespace(models=SimpleNamespace(build_model=build))
+    )
+    if invalid:
+        with pytest.raises(ValueError, match="feature weights"):
+            ReIDModel(small_config(weights_path=str(path)))
+    else:
+        model = ReIDModel(small_config(weights_path=str(path)))
+        torch.testing.assert_close(model._net.layer.weight, net.layer.weight)
+    assert calls[0]["pretrained"] is False
+
+
+def test_missing_torchreid_gives_a_clear_error(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "torchreid", None)  # makes `import torchreid` fail
+    weights = tmp_path / "model.pth"
+    weights.touch()
+    with pytest.raises(ImportError, match="torchreid"):
+        ReIDModel(small_config(weights_path=str(weights)))
 
 
 # ---------------------------------------------------------------- real model (opt-in)

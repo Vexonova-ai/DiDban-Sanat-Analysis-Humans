@@ -1,0 +1,89 @@
+# Tracking, appearance association and confirmation
+
+The tracking guide maps to five implemented components. The collaborator supplied
+PersonTracker, ReIDModel and IdentityManager in PR #9. Completion adds QualitySelector,
+PersonBuffer and a synchronous TrackingStage, with cross-module integration tests.
+Shared schemas and abstract method signatures remain unchanged. No identity data is
+persisted across videos. Appearance matching is anonymous clothing/body appearance,
+not facial recognition or real-world identity identification.
+
+## Processing and session lifecycle
+
+Pass every DetectionPacket, including empty frames, to TrackingStage.process.
+It returns resolved TrackedPerson observations and newly ConfirmedPerson crops.
+All visible tracks are reserved before appearance association, preventing a new
+track from taking an identity whose owner returns later in the same frame batch.
+Embeddings are refreshed according to IdentityConfig; unknown poor-quality crops
+are withheld until a valid embedding can be extracted. New competing tracks that
+resemble the same lost identity are still resolved in call order; this is not global
+multi-object appearance assignment. Ambiguous gallery matches get new identities.
+
+Call TrackingStage.reset before each video, and create a fresh MaskStorage session.
+Stage instances belong to a single worker. Thread queues, cancellation and a full
+application remain Role 04 work; the verification script is a sequential harness.
+
+## Buffer and quality policy
+
+- Confirm after 15 valid distinct frame observations, not necessarily consecutive.
+- Preserve the selected crop's frame ID, timestamp and bbox; copy published arrays.
+- Send each anonymous person ID only once per video, even after pending TTL expiry.
+- Expire incomplete observations after 30 seconds without a valid observation.
+  Empty packets advance expiration. Keep at most 256 incomplete identities and at
+  most 15 crops each; capacity eviction removes the least recently observed entry.
+- Default validity requires at least 64 crop pixels. Sharpness uses grayscale
+  Laplacian variance; score combines log sharpness and log area. Top/left border
+  contact halves the score. The shared schema lacks original frame dimensions,
+  so bottom/right truncation and actual whole-body visibility cannot be inferred.
+- The minimum sharpness is provisionally zero. TTL, capacity, quality thresholds,
+  cosine threshold and ambiguity margin need calibration on controlled videos.
+  These are configurable engineering defaults, not accuracy claims.
+
+The confirmation set grows with distinct confirmed people until reset; pending
+crop storage is bounded. An identity forgotten beyond the ReID retention window
+may later receive a new anonymous ID. Once-only confirmation is per assigned ID,
+not a guarantee that a physical person is recognized after arbitrary disappearance.
+
+## Dependencies and pretrained weights
+
+Use Python 3.12 and the local PyTorch 2.9.0 / torchvision 0.24.0 installation workflow
+in development_guide.md. Never use an unqualified sync on that environment.
+The inference extra includes torchreid 0.2.5 and its otherwise undeclared gdown and
+tensorboard imports. Lightweight CI excludes inference dependencies and explicitly
+skips tensor-dependent ReID tests. Algorithm, buffer and mocked integration tests
+remain runnable without model downloads. Run the full suite locally with inference
+dependencies as well; skipped tensor tests are not evidence of a working model.
+
+OSNet architecture and preprocessing follow the
+[upstream implementation](https://github.com/KaiyangZhou/deep-person-reid) and its
+[model zoo](https://kaiyangzhou.github.io/deep-person-reid/MODEL_ZOO).
+torchreid is MIT licensed; verify the selected pretrained dataset/checkpoint terms
+before deployment. A local person-ReID checkpoint matching the OSNet variant is
+required. No implicit ImageNet download or random-weight fallback is permitted.
+Loading uses weights-only deserialization and requires every feature tensor to have
+the expected shape and finite values; the training classifier may differ.
+Preprocessing converts BGR to RGB, resizes to 256x128, applies ImageNet channel
+normalization, runs eval/inference mode, then returns a finite unit embedding.
+Weights load once per instance. Do not commit weights, videos or embeddings.
+
+## Validation and later video run
+
+```powershell
+uv run --no-sync pytest -q
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+$env:REID_WEIGHTS_PATH = 'weights/osnet_x1_0_msmt17.pth'
+uv run --no-sync pytest -q tests/unit/tracking/test_reid_model.py -k real_osnet
+uv run --no-sync python -m scripts.check_tracking authorized-video.mp4 --detector-weights weights/yolov8n.pt --reid-weights weights/osnet_x1_0_msmt17.pth
+```
+
+The video command requires local YOLO and person-ReID weights, plus the cached
+SegFormer revision documented in fashion.md. It processes up to 300 frames by
+default and writes annotated tracks, confirmed masks/JSONL and a runtime report to
+an ignored unique outputs directory. It derives ByteTrack FPS from the video.
+Fashion masks are drawn only on their selected source frame, never copied onto
+unrelated later frames. Selected earlier-frame masks remain available in storage.
+
+Synthetic integration exercises video decoding, injected detection inference,
+real ByteTrack, identity association, confirmation, injected fashion inference,
+rendering and persistence. It proves module compatibility, not detection, ReID or
+parsing accuracy. An authorized labeled video is required for those measurements.

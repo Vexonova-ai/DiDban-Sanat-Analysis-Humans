@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import math
 from dataclasses import dataclass
 from numbers import Integral, Real
@@ -5,8 +7,11 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import torch
-from torch import nn
+
+try:
+    import torch
+except ModuleNotFoundError:
+    torch = None
 
 
 @dataclass
@@ -18,10 +23,8 @@ class ReIDConfig:
         model_name: Name of the OSNet variant in torchreid, e.g. "osnet_x1_0"
             (512-dim embedding, best accuracy) or "osnet_x0_25" (much faster).
         weights_path: Local path of a person-ReID checkpoint (for example a Market1501 or
-            MSMT17 file from the torchreid Model Zoo). If None, torchreid downloads the
-            ImageNet-pretrained weights. These are NOT trained for re-identification, so they
-            are only good enough to start the pipeline; use a real ReID checkpoint for results
-            that mean something. Weight files must never be committed to Git.
+            MSMT17 file from the torchreid Model Zoo). Required for real inference;
+            no implicit downloads or ImageNet fallback. Weight files never belong in Git.
         device: "auto" (CUDA if available, otherwise CPU), "cpu" or "cuda" / "cuda:N".
         input_height: Height the crop is resized to. 256 is the standard ReID size.
         input_width: Width the crop is resized to. 128 is the standard ReID size.
@@ -81,9 +84,9 @@ def _resolve_device(name: str) -> torch.device:
     return torch.device(name)
 
 
-def _load_osnet(config: ReIDConfig) -> nn.Module:
+def _load_osnet(config: ReIDConfig) -> torch.nn.Module:
     """Build OSNet with torchreid (and load the weights). Called once per ReIDModel."""
-    if config.weights_path is not None and not Path(config.weights_path).is_file():
+    if config.weights_path is None or not Path(config.weights_path).is_file():
         raise FileNotFoundError(f"ReID weights not found: {config.weights_path}")
 
     try:
@@ -94,17 +97,32 @@ def _load_osnet(config: ReIDConfig) -> nn.Module:
             "Ask the team lead to add it to the locked dependencies (uv add + uv lock)."
         ) from exc
 
-    # num_classes only sizes the classifier layer, which is unused (eval mode returns the
-    # embedding). Checkpoints with a different number of classes load fine because torchreid
-    # skips layers whose shapes do not match.
+    # The classifier is unused in eval mode and may differ between training datasets.
+    # Every feature tensor must match; never silently retain random backbone weights.
     model = torchreid.models.build_model(
         name=config.model_name,
         num_classes=1000,
         loss="softmax",
-        pretrained=config.weights_path is None,
+        pretrained=False,
     )
-    if config.weights_path is not None:
-        torchreid.utils.load_pretrained_weights(model, str(config.weights_path))
+    checkpoint = torch.load(config.weights_path, map_location="cpu", weights_only=True)
+    if not isinstance(checkpoint, dict):
+        raise ValueError("OSNet checkpoint must contain a state dictionary")
+    state = checkpoint.get("state_dict", checkpoint)
+    if not isinstance(state, dict):
+        raise ValueError("OSNet checkpoint must contain a state dictionary")
+    state = {key.removeprefix("module."): value for key, value in state.items()}
+    expected = model.state_dict()
+    features = {key for key in expected if not key.startswith("classifier.")}
+    if any(
+        key not in state
+        or not isinstance(state[key], torch.Tensor)
+        or state[key].shape != expected[key].shape
+        or not torch.isfinite(state[key]).all()
+        for key in features
+    ):
+        raise ValueError("OSNet checkpoint has missing, incompatible or non-finite feature weights")
+    model.load_state_dict({key: state[key] for key in features}, strict=False)
     return model
 
 
@@ -118,7 +136,9 @@ class ReIDModel:
     The network is built and its weights are loaded ONCE, in ``__init__``.
     """
 
-    def __init__(self, config: ReIDConfig | None = None, backbone: nn.Module | None = None) -> None:
+    def __init__(
+        self, config: ReIDConfig | None = None, backbone: torch.nn.Module | None = None
+    ) -> None:
         """
         Args:
             config: Extractor settings. If None, default values are used.
@@ -131,6 +151,8 @@ class ReIDModel:
             FileNotFoundError: If `config.weights_path` does not exist.
             ImportError: If torchreid is needed but not installed.
         """
+        if torch is None:
+            raise ImportError("ReID inference requires the documented local PyTorch installation")
         self._config = config or ReIDConfig()
         _validate(self._config)
         c = self._config
@@ -196,7 +218,7 @@ class ReIDModel:
         if not np.all(np.isfinite(vector)):
             raise ValueError("the ReID network returned a non-finite embedding")
         norm = float(np.linalg.norm(vector))
-        if norm < 1e-12:
+        if not math.isfinite(norm) or norm < 1e-12:
             raise ValueError("the ReID network returned a zero embedding")
 
         return (vector / norm).astype(np.float32)
