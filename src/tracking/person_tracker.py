@@ -185,7 +185,9 @@ class PersonTracker(IPersonTracker):
 
         if detections:
             bbox = np.array([det.bbox for det in detections], dtype=np.float32)
-            conf = np.array([det.confidence for det in detections], dtype=np.float32)
+            # Preserve boundary values such as Python float 0.7; rounding to
+            # float32 before the backend's scalar comparison can reject equality.
+            conf = np.array([det.confidence for det in detections], dtype=np.float64)
             sv_detections = sv.Detections(xyxy=bbox, confidence=conf)
 
         else:

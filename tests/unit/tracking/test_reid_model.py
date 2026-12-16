@@ -291,11 +291,6 @@ def test_missing_torchreid_gives_a_clear_error(monkeypatch, tmp_path):
     reason="needs a local weights file: set REID_WEIGHTS_PATH",
 )
 def test_real_osnet_smoke():
-    try:
-        import torchreid  # noqa: F401
-    except ImportError:  # not installed, or installed without its undeclared dependencies
-        pytest.skip("torchreid cannot be imported in this environment")
-
     config = ReIDConfig(
         model_name=os.environ.get("REID_MODEL_NAME", "osnet_x1_0"),
         weights_path=os.environ["REID_WEIGHTS_PATH"],

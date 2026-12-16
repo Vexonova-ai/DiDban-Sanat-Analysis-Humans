@@ -491,6 +491,12 @@ def test_weak_detection_next_to_a_strong_one_is_never_returned():
     assert all(p.bbox == strong for out in outputs for p in out)
 
 
+@pytest.mark.parametrize("confidence, accepted", [(0.7, True), (0.7 - 1e-8, False)])
+def test_activation_threshold_preserves_exact_input_confidence(confidence, accepted):
+    out = VideoSession().feed(12, one_person, conf=confidence)[-1]
+    assert bool(out) is accepted
+
+
 def test_confidence_dropping_below_the_thresholds_does_not_swap_or_lose_people():
     session = VideoSession()
     session.feed(10, two_people)
