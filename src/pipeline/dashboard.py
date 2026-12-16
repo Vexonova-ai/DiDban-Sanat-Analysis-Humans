@@ -1,0 +1,302 @@
+"""Loopback-only dashboard service with streamed uploads and one inference job."""
+
+import copy
+import importlib.util
+import json
+import mimetypes
+import re
+import secrets
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Event, Lock, Thread
+from urllib.parse import urlparse
+from uuid import uuid4
+
+from src.pipeline.video_runner import FASHION_MODEL, FASHION_REVISION, ModelPaths, RunOptions
+
+MAX_UPLOAD = 512 * 1024 * 1024
+STATIC = Path(__file__).with_name("dashboard.html")
+
+
+def model_status(models: ModelPaths) -> list[dict]:
+    """Check local prerequisites without downloading or allocating model tensors."""
+    runtime = all(
+        importlib.util.find_spec(name)
+        for name in (
+            "torch",
+            "torchvision",
+            "torchreid",
+            "transformers",
+            "cv2",
+            "trackers",
+        )
+    )
+    cached = False
+    if importlib.util.find_spec("huggingface_hub"):
+        from huggingface_hub import try_to_load_from_cache
+
+        def exists(name: str) -> bool:
+            path = try_to_load_from_cache(FASHION_MODEL, name, revision=FASHION_REVISION)
+            return isinstance(path, str) and Path(path).is_file()
+
+        cached = (
+            exists("config.json")
+            and exists("preprocessor_config.json")
+            and (exists("model.safetensors") or exists("pytorch_model.bin"))
+        )
+    return [
+        {
+            "name": "Person detection",
+            "detail": "YOLO local checkpoint",
+            "ready": models.detector.is_file(),
+        },
+        {
+            "name": "Appearance tracking",
+            "detail": "OSNet local checkpoint",
+            "ready": models.reid.is_file(),
+        },
+        {"name": "Clothing analysis", "detail": "SegFormer cached checkpoint", "ready": cached},
+        {"name": "Inference runtime", "detail": "Local Python environment", "ready": runtime},
+    ]
+
+
+class JobManager:
+    """Serialize inference work and protect immutable status snapshots."""
+
+    def __init__(self, root: Path, runner: object) -> None:
+        self.root, self.runner = root.resolve(), runner
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.lock = Lock()
+        self.uploads: dict[str, Path] = {}
+        self.jobs: dict[str, dict] = {}
+        self.cancel = Event()
+        self.thread: Thread | None = None
+
+    def register(self, path: Path) -> str:
+        """Register only uploads created by this server."""
+        key = uuid4().hex
+        with self.lock:
+            self.uploads[key] = path
+        return key
+
+    def start(self, upload: str, options: RunOptions) -> str:
+        """Reject simultaneous runs and unknown uploads before starting a worker."""
+        with self.lock:
+            if self.thread is not None and self.thread.is_alive():
+                raise ValueError("An analysis is already running. Stop it or wait for completion.")
+            if upload not in self.uploads:
+                raise ValueError("Upload a video before starting analysis")
+            key = uuid4().hex
+            self.jobs[key] = {
+                "id": key,
+                "state": "running",
+                "phase": "Preparing analysis",
+                "frames": 0,
+                "people": 0,
+                "results": [],
+                "elapsed": 0,
+                "processing_fps": 0,
+            }
+            self.cancel = Event()
+            self.thread = Thread(target=self._run, args=(key, self.uploads[upload], options))
+            self.thread.start()
+            return key
+
+    def _run(self, key: str, video: Path, options: RunOptions) -> None:
+        def emit(values: dict) -> None:
+            with self.lock:
+                self.jobs[key].update(copy.deepcopy(values))
+
+        try:
+            result = self.runner.run(video, self.root / key, options, emit, self.cancel)
+            emit(result)
+        except Exception as error:
+            emit({"state": "failed", "phase": "Analysis failed", "error": str(error)})
+
+    def snapshot(self, key: str) -> dict:
+        """Return a detached snapshot so readers cannot mutate running state."""
+        with self.lock:
+            if key not in self.jobs:
+                raise KeyError(key)
+            return copy.deepcopy(self.jobs[key])
+
+    def stop(self, key: str) -> None:
+        """Request cancellation at the next inference boundary."""
+        with self.lock:
+            job = self.jobs[key]
+            if job["state"] == "running":
+                self.cancel.set()
+                job["phase"] = "Stopping after current inference"
+
+
+class DashboardServer(ThreadingHTTPServer):
+    """HTTP service restricted to this machine and its own browser session."""
+
+    def __init__(self, port: int, manager: JobManager, checks: list[dict]) -> None:
+        super().__init__(("127.0.0.1", port), DashboardHandler)
+        self.manager, self.checks = manager, checks
+        self.token = secrets.token_urlsafe(32)
+        self.origin = f"http://127.0.0.1:{self.server_port}"
+
+
+class DashboardHandler(BaseHTTPRequestHandler):
+    """Small JSON/file API; arbitrary local paths are never accepted from the UI."""
+
+    server: DashboardServer
+
+    def log_message(self, format: str, *args: object) -> None:
+        """Keep per-second polling out of the terminal."""
+
+    def _headers(self, code: int, content_type: str, length: int) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(length))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Security-Policy",
+            (
+                "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "script-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; "
+                "media-src 'self' blob:; frame-ancestors 'none'"
+            ),
+        )
+
+    def _json(self, data: dict, code: int = 200) -> None:
+        payload = json.dumps(data).encode()
+        self._headers(code, "application/json", len(payload))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _allowed(self, write: bool = False) -> bool:
+        if self.headers.get("Host") != urlparse(self.server.origin).netloc:
+            return False
+        if write and (
+            self.headers.get("Origin") != self.server.origin
+            or self.headers.get("X-Requested-With") != "DiDban"
+        ):
+            return False
+        cookie = SimpleCookie(self.headers.get("Cookie", ""))
+        value = cookie.get("didban_session")
+        return value is not None and secrets.compare_digest(value.value, self.server.token)
+
+    def do_GET(self) -> None:
+        """Serve the dashboard, status snapshots and explicitly allowed artifacts."""
+        path = urlparse(self.path).path
+        if path == "/" and self.headers.get("Host") == urlparse(self.server.origin).netloc:
+            payload = STATIC.read_bytes()
+            self._headers(200, "text/html; charset=utf-8", len(payload))
+            self.send_header(
+                "Set-Cookie",
+                (f"didban_session={self.server.token}; HttpOnly; SameSite=Strict; Path=/"),
+            )
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        if not self._allowed():
+            self._json({"error": "Open the local dashboard first"}, 403)
+            return
+        try:
+            if path == "/api/health":
+                self._json({"checks": self.server.checks, "max_upload_mb": MAX_UPLOAD // 1024**2})
+            elif re.fullmatch(r"/api/jobs/[a-f0-9]{32}", path):
+                self._json(self.server.manager.snapshot(path.rsplit("/", 1)[1]))
+            elif re.fullmatch(
+                r"/artifacts/[a-f0-9]{32}/(preview.jpg|annotated.webm|report.json|results.zip|person-\d+.jpg)",
+                path,
+            ):
+                _, _, key, name = path.split("/")
+                self.server.manager.snapshot(key)
+                self._file(self.server.manager.root / key / name)
+            else:
+                self._json({"error": "Not found"}, 404)
+        except (KeyError, FileNotFoundError):
+            self._json({"error": "Not found"}, 404)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _file(self, path: Path) -> None:
+        size = path.stat().st_size
+        start, end, code = 0, size - 1, 200
+        requested = self.headers.get("Range")
+        if requested:
+            match = re.fullmatch(r"bytes=(\d+)-(\d*)", requested)
+            if not match:
+                self._json({"error": "Unsupported range"}, 416)
+                return
+            start = int(match[1])
+            end = min(int(match[2]) if match[2] else end, end)
+            if start > end:
+                self._json({"error": "Range outside file"}, 416)
+                return
+            code = 206
+        with path.open("rb") as stream:
+            self._headers(
+                code,
+                mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+                end - start + 1,
+            )
+            self.send_header("Accept-Ranges", "bytes")
+            if code == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            if path.suffix == ".zip":
+                self.send_header("Content-Disposition", 'attachment; filename="didban-results.zip"')
+            self.end_headers()
+            stream.seek(start)
+            remaining = end - start + 1
+            while remaining:
+                chunk = stream.read(min(1024 * 1024, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
+
+    def do_POST(self) -> None:
+        """Stream uploads and validate run configuration before scheduling inference."""
+        if not self._allowed(write=True):
+            self._json({"error": "Request must originate from the local dashboard"}, 403)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= MAX_UPLOAD:
+                raise ValueError("Choose a nonempty video smaller than 512 MB")
+            if self.path == "/api/uploads":
+                self.connection.settimeout(120)
+                folder = self.server.manager.root / "uploads"
+                folder.mkdir(exist_ok=True)
+                path = folder / (uuid4().hex + ".video")
+                try:
+                    with path.open("xb") as stream:
+                        remaining = length
+                        while remaining:
+                            chunk = self.rfile.read(min(1024 * 1024, remaining))
+                            if not chunk:
+                                raise ValueError("Upload interrupted; select the video again")
+                            stream.write(chunk)
+                            remaining -= len(chunk)
+                except Exception:
+                    path.unlink(missing_ok=True)
+                    raise
+                self._json({"upload_id": self.server.manager.register(path)})
+                return
+            if length > 4096:
+                raise ValueError("Request is too large")
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise ValueError("Expected an object")
+            if self.path == "/api/jobs":
+                if not all(check["ready"] for check in self.server.checks):
+                    raise ValueError("Model setup is incomplete. See the readiness panel.")
+                options = RunOptions(data.get("max_frames", 300), data.get("device", "auto"))
+                self._json({"id": self.server.manager.start(data.get("upload_id"), options)}, 202)
+            elif re.fullmatch(r"/api/jobs/[a-f0-9]{32}/cancel", self.path):
+                self.server.manager.stop(self.path.split("/")[3])
+                self._json({"ok": True})
+            else:
+                self._json({"error": "Not found"}, 404)
+        except (ValueError, KeyError, TypeError) as error:
+            self._json({"error": str(error)}, 400)
+        except OSError:
+            self._json({"error": "Cannot save the upload; check local disk space"}, 500)
