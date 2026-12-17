@@ -76,6 +76,8 @@ def test_full_run_creates_playable_video_report_and_archive(tmp_path, input_vide
     with ZipFile(output / "results.zip") as archive:
         assert {"report.json", "annotated.webm", "person-0.jpg"} <= set(archive.namelist())
     assert events[-1]["frames"] == 25
+    assert (output / report["results"][0]["source_image"]).is_file()
+    assert "Shirt" in report["results"][0]["mask_colors"]
 
 
 def test_cancel_releases_writer_and_produces_partial_report(tmp_path, input_video):
@@ -100,3 +102,41 @@ def test_invalid_video_fails_before_loading_models(tmp_path):
         VideoRunner(ModelPaths(invalid, invalid)).run(
             invalid, tmp_path / "bad", RunOptions(), lambda event: None, Event()
         )
+
+
+def test_repeated_runs_reuse_models_without_reusing_identities(tmp_path, input_video):
+    runner = VideoRunner(ModelPaths(input_video, input_video))
+    first = runner.run(input_video, tmp_path / "first", RunOptions(), lambda _: None, Event())
+    models = runner._inference
+    second = runner.run(input_video, tmp_path / "second", RunOptions(), lambda _: None, Event())
+    assert runner._inference is models
+    assert first["results"] == second["results"]
+    assert first["people"] == second["people"] == 1
+    runner.run(input_video, tmp_path / "cpu", RunOptions(device="cpu"), lambda _: None, Event())
+    assert runner._inference is not models
+
+
+@pytest.mark.parametrize("width", [-1, 100, True, 1280.0])
+def test_invalid_output_width(width):
+    with pytest.raises(ValueError, match="Output width"):
+        RunOptions(output_width=width)
+
+
+@pytest.mark.parametrize(("limit", "width", "height"), [(640, 640, 26), (0, 800, 32)])
+def test_output_resize_preserves_inference_coordinates(tmp_path, input_video, limit, width, height):
+    video = tmp_path / "wide.avi"
+    writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), 30, (800, 32))
+    assert writer.isOpened()
+    writer.write(np.full((32, 800, 3), 100, dtype=np.uint8))
+    writer.release()
+    root = tmp_path / "resized"
+    report = VideoRunner(ModelPaths(input_video, input_video)).run(
+        video, root, RunOptions(output_width=limit), lambda _: None, Event()
+    )
+    assert report["output_width_limit"] == limit
+    capture = cv2.VideoCapture(str(root / "annotated.webm"))
+    try:
+        success, frame = capture.read()
+        assert success and frame.shape[:2] == (height, width)
+    finally:
+        capture.release()

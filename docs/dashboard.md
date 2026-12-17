@@ -74,8 +74,9 @@ All weights remain outside Git.
 - Processing FPS excludes model initialization. It includes decoding and frame processing;
   startup can be slower than subsequent frame processing.
 - The first `max_frames` decoded frames are processed. Constant-rate video is assumed.
-  Multi-worker queues, live cameras, audio preservation and cross-video galleries are
-  not part of this test dashboard.
+  Detection, tracking and fashion/storage overlap in three threads with two bounded
+  eight-packet queues. Live cameras, audio preservation and cross-video galleries
+  are not part of this test dashboard.
 
 ## Local artifacts and access
 
@@ -105,3 +106,50 @@ YOLO/OSNet initialization. It completed, displayed honest zero-person results, a
 downloaded an archive containing a playable annotated video and report. This checks
 the UI and execution path, not real people-video accuracy. OpenCV logs a harmless
 VP80 tag fallback while successfully writing and decoding WebM on the tested setup.
+
+## Threading and performance
+
+The HTTP job thread handles fashion inference, rendering and storage. Two dedicated
+workers handle detection/decoding and tracking/ReID. Ordered bounded queues apply
+backpressure; no frames are dropped. Queue limits bound packet counts, not bytes.
+Models are private to their stage. Tracker and identity state reset after every run.
+Cancellation and failures stop queue waits and join producers before releasing state.
+
+Threads overlap native inference and I/O, but a shared GPU can remain the bottleneck.
+They do not guarantee real-time speed. Inference models are reused for subsequent runs on the same device, while tracker,
+gallery and buffer state remain independent. Switching device reloads the models. The
+first clothing confirmation after loading includes lazy SegFormer initialization. Processing FPS includes
+that lazy load but excludes the initial detector and ReID setup. Use CUDA and compare
+identical clips/frame limits when measuring performance. Small or occluded people
+can still produce missed detections or unstable identities; threading does not fix
+model accuracy. Original/Analysis switching preserves each video's playback position.
+
+Annotated output defaults to a maximum width of 1280 pixels to reduce VP8 encoding
+cost on high-resolution inputs. Select Original resolution to preserve output size,
+or 640 pixels for a quick preview. This changes only the rendered video, not detection,
+tracking, selected clothing crops or stored masks. No upscaling is performed.
+Reports include per-stage elapsed seconds (overlapping, not additive wall time) and
+the output width limit for reproducible comparisons.
+
+## Inspecting missing body or clothing regions
+
+The card list now includes every predicted foreground category, including regions
+below the attribute extractor's 1% crop-area presence threshold. Previously those
+small regions were hidden in the list even when their masks existed (for example,
+shoes). Coverage is not model confidence. Attribute flags and stored masks retain
+their existing semantics. Overlay colors are stable by category across people;
+colored chip borders provide a legend. Use Show original crop to compare segmentation
+with the actual selected source image.
+
+SegFormer is semantic human parsing, not a pose or full-body visibility model. It
+can mislabel occluded parts and include another person inside an overlapping crop.
+The quality selector ranks sharpness and area; it does not guarantee a complete body.
+These are remaining model limitations, not corrected accuracy claims. A specific
+failing clip, frame and expected region are needed for a labeled regression case.
+
+Validation of this update: 120 frames from one local 2560x1440 clip using CUDA completed
+with two confirmed session identities. The threaded original-resolution run measured
+1.01 processing FPS; 1280-pixel output measured 9.85 FPS on first use and 12.51 FPS on a
+repeat using cached models. Runs were sequential, not a controlled benchmark; startup
+cache effects and output size differ, so this does not isolate a threading speedup.
+Private input and result artifacts remain outside Git. Accuracy was not measured.
