@@ -1,6 +1,6 @@
 # Intended architecture
 
-Phase 0 defines boundaries only. No feature application is implemented.
+The local dashboard implements ordered bounded worker queues.
 
 ```mermaid
 flowchart TD
@@ -24,7 +24,7 @@ flowchart TD
   P --> R[Storage and Evaluation]
 ```
 
-Three future application worker threads have these responsibilities:
+Three application worker threads have these responsibilities:
 
 1. Detection: video reading, frame preparation, detection and cropping.
 2. Tracking: ByteTrack, OSNet, identity management, buffer and quality selection.
@@ -37,9 +37,11 @@ from the three application workers.
 
 Published arrays must not be mutated. Define ownership and copy boundaries. Workers
 must propagate exceptions, unblock waiting peers, release resources and coordinate
-end-of-stream and shutdown without deadlocks. Sentinel formats, timeouts, error
-transport and reset lifecycle remain decisions for integration. Validate a sequential
-application before implementing concurrency; neither is supplied here.
+end-of-stream and shutdown without deadlocks. The transport uses an end sentinel, timed queue operations and a shared stop event.
+Worker errors reach the job manager; consumer errors stop producers. Both producers
+are joined before tracker reset. Cancellation waits for current native inference.
+The job thread owns fashion, storage and rendering; dedicated threads own detection
+and tracking. Frames are never dropped to improve reported throughput.
 
 ## Proposed buffer policy
 
@@ -49,7 +51,7 @@ and timestamp. Confirm each anonymous identity once per video session. Explicit 
 clears session state. Preserve a session confirmation record beyond temporary buffer
 expiration to prevent duplicate confirmation. Quality thresholds, expiration periods,
 memory limits, duplicate-frame handling and reappearance behavior need agreement and
-tests. No buffer algorithm is implemented.
+tests. The implemented buffer policy is described in tracking.md.
 
 Use object-oriented adapters, SOLID responsibility boundaries and dependency inversion
 through shared ABCs. Keep model inference, identity logic, persistence and orchestration

@@ -204,7 +204,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             elif re.fullmatch(r"/api/jobs/[a-f0-9]{32}", path):
                 self._json(self.server.manager.snapshot(path.rsplit("/", 1)[1]))
             elif re.fullmatch(
-                r"/artifacts/[a-f0-9]{32}/(preview\.jpg|annotated\.webm|report\.json|results\.zip|person-\d+\.jpg)",
+                r"/artifacts/[a-f0-9]{32}/(preview\.jpg|annotated\.webm|report\.json|results\.zip|person-\d+(-source)?\.jpg)",
                 path,
             ):
                 _, _, key, name = path.split("/")
@@ -289,7 +289,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if self.path == "/api/jobs":
                 if not all(check["ready"] for check in self.server.checks):
                     raise ValueError("Model setup is incomplete. See the readiness panel.")
-                options = RunOptions(data.get("max_frames", 300), data.get("device", "auto"))
+                options = RunOptions(
+                    data.get("max_frames", 300),
+                    data.get("device", "auto"),
+                    data.get("output_width", 1280),
+                )
                 self._json({"id": self.server.manager.start(data.get("upload_id"), options)}, 202)
             elif re.fullmatch(r"/api/jobs/[a-f0-9]{32}/cancel", self.path):
                 self.server.manager.stop(self.path.split("/")[3])

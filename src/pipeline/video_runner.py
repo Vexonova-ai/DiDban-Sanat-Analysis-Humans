@@ -1,15 +1,19 @@
-"""Sequential video execution with progress, cancellation and session artifacts."""
+"""Threaded video execution with progress, cancellation and session artifacts."""
 
 import json
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 from time import perf_counter
 from zipfile import ZIP_DEFLATED, ZipFile
+from zlib import crc32
 
 import numpy as np
+
+from src.core.schemas import ConfirmedPerson, DetectionPacket, FrameData, TrackedPerson
+from src.pipeline.workers import staged_frames
 
 FASHION_REVISION = "584abc1e1d260e23c0fc627c5217a09b2b461046"
 FASHION_MODEL = "mattmdjaga/segformer_b2_clothes"
@@ -30,10 +34,13 @@ class RunOptions:
 
     max_frames: int = 300
     device: str = "auto"
+    output_width: int = 1280
 
     def __post_init__(self) -> None:
         if type(self.max_frames) is not int or not 1 <= self.max_frames <= 20000:
             raise ValueError("Frame limit must be between 1 and 20,000")
+        if type(self.output_width) is not int or self.output_width not in {0, 640, 1280, 1920}:
+            raise ValueError("Output width must be 0, 640, 1280 or 1920")
         if self.device not in {"auto", "cpu", "cuda"}:
             raise ValueError("Choose Auto, CPU or CUDA")
 
@@ -43,6 +50,8 @@ class VideoRunner:
 
     def __init__(self, models: ModelPaths) -> None:
         self.models = models
+        self._inference: tuple | None = None
+        self._device: str | None = None
 
     def run(
         self,
@@ -82,50 +91,85 @@ class VideoRunner:
         emit({"phase": "Loading models", "total": total, "input_fps": fps})
         if cancel.is_set():
             return {"state": "cancelled", "frames": 0, "results": []}
-        detection = DetectionStage(
-            PersonDetector(self.models.detector, device=options.device), FramePreprocessor()
-        )
-        tracking = TrackingStage(
-            PersonTracker(ByteTrackConfig(frame_rate=fps)),
-            ReIDModel(
+        # JobManager serializes runs. Cache inference only, never per-video identity state.
+        if self._inference is None or self._device != options.device:
+            self._inference = None
+            detection = DetectionStage(
+                PersonDetector(self.models.detector, device=options.device), FramePreprocessor()
+            )
+            reid = ReIDModel(
                 ReIDConfig(
                     weights_path=str(self.models.reid),
                     model_name=self.models.reid_model,
                     device=options.device,
                 )
-            ),
+            )
+            fashion = FashionModel(
+                device=options.device,
+                local_files_only=True,
+                revision=FASHION_REVISION,
+                attributes=AttributeExtractor(colors=True),
+            )
+            self._inference = detection, reid, fashion
+            self._device = options.device
+        detection, reid, fashion = self._inference
+        tracking = TrackingStage(
+            PersonTracker(ByteTrackConfig(frame_rate=fps)),
+            reid,
             IdentityManager(IdentityConfig(max_gap_frames=max(2, round(10 * fps)))),
             PersonBuffer(),
-        )
-        fashion = FashionModel(
-            device=options.device,
-            local_files_only=True,
-            revision=FASHION_REVISION,
-            attributes=AttributeExtractor(colors=True),
         )
         storage = DataStorage(root, MaskStorage(root, "records"))
         renderer = VideoRenderer()
         writer = None
         seen, results = set(), []
         frames, started = 0, perf_counter()
-        try:
+        timings = {"detection": 0.0, "tracking": 0.0, "fashion_storage_render": 0.0}
+
+        def detect_frames() -> Iterator[DetectionPacket]:
             with VideoReader(video) as reader:
-                while frames < options.max_frames and not cancel.is_set():
+                for _ in range(options.max_frames):
+                    if cancel.is_set():
+                        break
                     frame = reader.read()
                     if frame is None:
                         break
-                    tracks, confirmed = tracking.process(detection.process(frame))
+                    step = perf_counter()
+                    packet = detection.process(frame)
+                    timings["detection"] += perf_counter() - step
+                    yield packet
+
+        def track_frame(
+            packet: DetectionPacket,
+        ) -> tuple[FrameData, list[TrackedPerson], list[ConfirmedPerson]]:
+            step = perf_counter()
+            tracks, confirmed = tracking.process(packet)
+            timings["tracking"] += perf_counter() - step
+            return packet.frame, tracks, confirmed
+
+        try:
+            with staged_frames(detect_frames, track_frame, cancel) as packets:
+                for frame, tracks, confirmed in packets:
+                    step = perf_counter()
                     seen.update(track.person_id for track in tracks)
                     current_masks = []
                     for person in confirmed:
                         parsed = fashion.predict(person)
                         storage.save(parsed)
                         overlay = person.image.copy()
-                        for index, mask in enumerate(parsed.masks.values()):
-                            color = ((43 + index * 67) % 256, (190 + index * 31) % 256, 150)
+                        mask_colors = {}
+                        for label, mask in parsed.masks.items():
+                            seed = crc32(label.encode("utf-8"))
+                            color = tuple(
+                                60 + ((seed >> shift) & 255) % 160 for shift in (0, 8, 16)
+                            )
+                            mask_colors[label] = list(reversed(color))
                             overlay[mask] = (overlay[mask] * 0.6 + np.asarray(color) * 0.4).astype(
                                 np.uint8
                             )
+                        source_name = f"person-{person.person_id}-source.jpg"
+                        if not cv2.imwrite(str(root / source_name), person.image):
+                            raise OSError("Cannot save the selected source crop")
                         image_name = f"person-{person.person_id}.jpg"
                         if not cv2.imwrite(str(root / image_name), overlay):
                             raise OSError("Cannot save a result preview")
@@ -135,6 +179,8 @@ class VideoRunner:
                                 "frame_id": person.frame_id,
                                 "timestamp": person.timestamp,
                                 "image": image_name,
+                                "source_image": source_name,
+                                "mask_colors": mask_colors,
                                 "attributes": parsed.attributes,
                                 "labels": list(parsed.masks),
                             }
@@ -142,6 +188,12 @@ class VideoRunner:
                         if person.frame_id == frame.frame_id:
                             current_masks.append(parsed)
                     image = renderer.render(frame, tracks, current_masks)
+                    if options.output_width and image.shape[1] > options.output_width:
+                        height = max(
+                            2, round(image.shape[0] * options.output_width / image.shape[1])
+                        )
+                        height -= height % 2
+                        image = cv2.resize(image, (options.output_width, height))
                     if writer is None:
                         writer = cv2.VideoWriter(
                             str(root / "annotated.webm"),
@@ -152,6 +204,7 @@ class VideoRunner:
                         if not writer.isOpened():
                             raise RuntimeError("The local OpenCV build cannot encode WebM video")
                     writer.write(image)
+                    timings["fashion_storage_render"] += perf_counter() - step
                     frames += 1
                     if frames == 1 or frames % 5 == 0 or confirmed:
                         preview = root / "preview-next.jpg"
@@ -181,6 +234,10 @@ class VideoRunner:
         elapsed = perf_counter() - started
         report = {
             "state": "cancelled" if cancel.is_set() else "completed",
+            "execution": "Three stages: detection, tracking, fashion/storage",
+            "queue_capacity": 8,
+            "stage_seconds": timings,
+            "output_width_limit": options.output_width,
             "phase": "Stopped" if cancel.is_set() else "Analysis complete",
             "frames": frames,
             "total": total,
