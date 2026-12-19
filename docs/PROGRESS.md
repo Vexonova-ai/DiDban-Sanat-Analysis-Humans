@@ -238,4 +238,6 @@ Phase 2 - pipeline performance and architecture. Await authorization before begi
 
 ### Commit reference
 
-The Phase 1 implementation commit hash will be recorded after the local commit is created.
+Phase 1 implementation commit: `b0039b1c896b4ec9da2ff4a0f2e925629a7ad45c`
+(`fix(dashboard): publish Windows previews from bounded memory`). A subsequent
+progress-only commit records this reference. Both commits are local.
