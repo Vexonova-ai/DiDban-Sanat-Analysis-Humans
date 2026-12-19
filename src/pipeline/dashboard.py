@@ -6,6 +6,7 @@ import json
 import mimetypes
 import re
 import secrets
+from dataclasses import replace
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -20,21 +21,17 @@ MAX_UPLOAD = 512 * 1024 * 1024
 STATIC = Path(__file__).with_name("dashboard.html")
 
 
-def model_status(models: ModelPaths) -> list[dict]:
+def model_status(models: ModelPaths, options: RunOptions | None = None) -> list[dict]:
     """Check local prerequisites without downloading or allocating model tensors."""
-    runtime = all(
-        importlib.util.find_spec(name)
-        for name in (
-            "torch",
-            "torchvision",
-            "torchreid",
-            "transformers",
-            "cv2",
-            "trackers",
-        )
-    )
+    options = options or RunOptions()
+    packages = ["torch", "torchvision", "ultralytics", "cv2", "trackers"]
+    if options.use_reid:
+        packages.append("torchreid")
+    if options.fashion_enabled:
+        packages.append("transformers")
+    runtime = all(importlib.util.find_spec(name) for name in packages)
     cached = False
-    if importlib.util.find_spec("huggingface_hub"):
+    if options.fashion_enabled and importlib.util.find_spec("huggingface_hub"):
         from huggingface_hub import try_to_load_from_cache
 
         def exists(name: str) -> bool:
@@ -54,10 +51,16 @@ def model_status(models: ModelPaths) -> list[dict]:
         },
         {
             "name": "Appearance tracking",
-            "detail": "OSNet local checkpoint",
-            "ready": models.reid.is_file(),
+            "detail": "OSNet local checkpoint" if options.use_reid else "ByteTrack only",
+            "ready": not options.use_reid or models.reid.is_file(),
+            "enabled": options.use_reid,
         },
-        {"name": "Clothing analysis", "detail": "SegFormer cached checkpoint", "ready": cached},
+        {
+            "name": "Clothing analysis",
+            "detail": "SegFormer cached checkpoint" if options.fashion_enabled else "Disabled",
+            "ready": not options.fashion_enabled or cached,
+            "enabled": options.fashion_enabled,
+        },
         {"name": "Inference runtime", "detail": "Local Python environment", "ready": runtime},
     ]
 
@@ -65,9 +68,10 @@ def model_status(models: ModelPaths) -> list[dict]:
 class JobManager:
     """Serialize inference work and protect immutable status snapshots."""
 
-    def __init__(self, root: Path, runner: object) -> None:
+    def __init__(self, root: Path, runner: object, defaults: RunOptions | None = None) -> None:
         self.root, self.runner = root.resolve(), runner
         self.root.mkdir(parents=True, exist_ok=True)
+        self.defaults = defaults or RunOptions()
         self.lock = Lock()
         self.uploads: dict[str, Path] = {}
         self.jobs: dict[str, dict] = {}
@@ -97,32 +101,48 @@ class JobManager:
                 "phase": "Preparing analysis",
                 "frames": 0,
                 "people": 0,
+                "confirmed": 0,
                 "results": [],
                 "elapsed": 0,
                 "processing_fps": 0,
             }
-            self.cancel = Event()
-            self._preview_job = key
-            self._preview_store = PreviewStore()
-            self.thread = Thread(
+            cancel = Event()
+            preview_store = PreviewStore()
+            thread = Thread(
                 target=self._run,
-                args=(key, self.uploads[upload], options, self._preview_store),
+                args=(key, self.uploads[upload], options, preview_store, cancel),
             )
-            self.thread.start()
+            try:
+                thread.start()
+            except RuntimeError as error:
+                del self.jobs[key]
+                raise ValueError("Cannot start an analysis worker") from error
+            self.cancel, self.thread = cancel, thread
+            self._preview_job, self._preview_store = key, preview_store
             return key
 
-    def _run(self, key: str, video: Path, options: RunOptions, preview_store: PreviewStore) -> None:
+    def _run(
+        self, key: str, video: Path, options: RunOptions, preview_store: PreviewStore, cancel: Event
+    ) -> None:
         def emit(values: dict) -> None:
             with self.lock:
                 self.jobs[key].update(copy.deepcopy(values))
+                if cancel.is_set() and self.jobs[key]["state"] == "running":
+                    self.jobs[key]["phase"] = "Stopping after current inference"
 
         try:
             result = self.runner.run(
-                video, self.root / key, options, emit, self.cancel, preview_store=preview_store
+                video, self.root / key, options, emit, cancel, preview_store=preview_store
             )
             emit(result)
-        except Exception as error:
-            emit({"state": "failed", "phase": "Analysis failed", "error": str(error)})
+        except BaseException as error:
+            emit(
+                {
+                    "state": "failed",
+                    "phase": "Analysis failed",
+                    "error": str(error) or type(error).__name__,
+                }
+            )
 
     def snapshot(self, key: str) -> dict:
         """Return a detached snapshot so readers cannot mutate running state."""
@@ -223,7 +243,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         try:
             if path == "/api/health":
-                self._json({"checks": self.server.checks, "max_upload_mb": MAX_UPLOAD // 1024**2})
+                defaults = self.server.manager.defaults
+                self._json(
+                    {
+                        "checks": self.server.checks,
+                        "max_upload_mb": MAX_UPLOAD // 1024**2,
+                        "device": defaults.device,
+                    }
+                )
             elif re.fullmatch(r"/api/jobs/[a-f0-9]{32}", path):
                 self._json(self.server.manager.snapshot(path.rsplit("/", 1)[1]))
             elif re.fullmatch(
@@ -338,10 +365,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if self.path == "/api/jobs":
                 if not all(check["ready"] for check in self.server.checks):
                     raise ValueError("Model setup is incomplete. See the readiness panel.")
-                options = RunOptions(
-                    data.get("max_frames", 300),
-                    data.get("device", "auto"),
-                    data.get("output_width", 1280),
+                defaults = self.server.manager.defaults
+                options = replace(
+                    defaults,
+                    max_frames=data.get("max_frames", defaults.max_frames),
+                    device=data.get("device", defaults.device),
+                    output_width=data.get("output_width", defaults.output_width),
                 )
                 self._json({"id": self.server.manager.start(data.get("upload_id"), options)}, 202)
             elif re.fullmatch(r"/api/jobs/[a-f0-9]{32}/cancel", self.path):

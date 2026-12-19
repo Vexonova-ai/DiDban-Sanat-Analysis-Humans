@@ -19,7 +19,7 @@ def staged_frames[T, U](
     producers must not mutate published packets. Closing the context joins both
     workers, including after consumer errors. Native inference is not interrupted.
     """
-    if capacity < 1:
+    if type(capacity) is not int or capacity < 1:
         raise ValueError("Queue capacity must be positive")
     incoming: Queue = Queue(capacity)
     outgoing: Queue = Queue(capacity)
@@ -41,7 +41,8 @@ def staged_frames[T, U](
     def take(queue: Queue) -> object:
         while active():
             try:
-                return queue.get(timeout=0.05)
+                value = queue.get(timeout=0.05)
+                return value if active() else end
             except Empty:
                 pass
         return end
@@ -54,6 +55,8 @@ def staged_frames[T, U](
             stopped.set()
 
     def detect() -> None:
+        if not active():
+            return
         iterator = iter(source())
         try:
             while active():
@@ -62,18 +65,23 @@ def staged_frames[T, U](
                 except StopIteration:
                     break
                 put(incoming, packet)
-            put(incoming, end)
+                del packet
         finally:
             close = getattr(iterator, "close", None)
             if close is not None:
                 close()
+        # A close failure must be published before downstream sees end-of-stream.
+        put(incoming, end)
 
     def track() -> None:
         while active():
             packet = take(incoming)
             if packet is end:
                 break
-            put(outgoing, transform(packet))
+            result = transform(packet)
+            del packet
+            put(outgoing, result)
+            del result
         put(outgoing, end)
 
     def consume() -> Iterator[U]:
@@ -89,11 +97,66 @@ def staged_frames[T, U](
         Thread(target=protect, args=(detect,), name="didban-detection"),
         Thread(target=protect, args=(track,), name="didban-tracking"),
     ]
-    for thread in threads:
-        thread.start()
+    started: list[Thread] = []
+    packets = consume()
     try:
-        yield consume()
+        for thread in threads:
+            thread.start()
+            started.append(thread)
+        yield packets
     finally:
         stopped.set()
-        for thread in threads:
+        for thread in started:
             thread.join()
+        packets.close()
+        # Release abandoned frame and crop references even if the caller kept the iterator.
+        for queue in (incoming, outgoing):
+            while not queue.empty():
+                queue.get_nowait()
+    # A worker may have failed while cancellation or early consumer exit was joining it.
+    if not errors.empty():
+        raise errors.get()
+
+
+@contextmanager
+def sequential_frames[T, U](
+    source: Callable[[], Iterable[T]],
+    transform: Callable[[T], U],
+    cancel: Event,
+) -> Iterator[Iterator[U]]:
+    """Use the same stages on the calling thread, with no intermediate queue."""
+
+    def consume() -> Iterator[U]:
+        if cancel.is_set():
+            return
+        iterator = iter(source())
+        try:
+            while not cancel.is_set():
+                try:
+                    packet = next(iterator)
+                except StopIteration:
+                    break
+                if cancel.is_set():
+                    break
+                result = transform(packet)
+                del packet
+                if cancel.is_set():
+                    break
+                yield result
+                del result
+        finally:
+            close = getattr(iterator, "close", None)
+            if close is not None:
+                close()
+
+    packets = consume()
+    try:
+        yield packets
+    except BaseException as error:
+        try:
+            packets.close()
+        except BaseException as cleanup_error:
+            error.add_note(f"Source cleanup also failed: {cleanup_error}")
+        raise
+    else:
+        packets.close()

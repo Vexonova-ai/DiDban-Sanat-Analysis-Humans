@@ -6,8 +6,8 @@
 | --- | --- |
 | 0 - Audit and planning | Completed |
 | 1 - Windows preview reliability | Completed |
-| 2 - Pipeline performance and architecture | Awaiting authorization |
-| 3 - Standalone CLI and visualization | Pending |
+| 2 - Pipeline performance and architecture | Completed |
+| 3 - Standalone CLI and visualization | Awaiting authorization |
 | 4 - Benchmarking and profiling | Pending |
 | 5 - Fashion analysis and structured results | Pending |
 | 6 - Dashboard redesign and optimization | Pending |
@@ -241,3 +241,143 @@ Phase 2 - pipeline performance and architecture. Await authorization before begi
 Phase 1 implementation commit: `b0039b1c896b4ec9da2ff4a0f2e925629a7ad45c`
 (`fix(dashboard): publish Windows previews from bounded memory`). A subsequent
 progress-only commit records this reference. Both commits are local.
+
+## Phase 2 checkpoint - Pipeline performance and architecture
+
+### Completed work
+
+- Preserved the default three-stage threaded runner with two FIFO queues, one
+  owner per inference stage and ordered processing. Added validated queue capacity
+  and a sequential transport using the same stage functions for parity and diagnosis.
+- Fixed a teardown race in which the source published end-of-stream before closing
+  the reader. Source cleanup now precedes end-of-stream, and a late worker error is
+  surfaced after joining even when the consumer exits early. Partial worker startup,
+  cancellation and full queues stop cleanly; abandoned packets are released after joins.
+- Added explicit frame-order checks before tracking and rendering and final counts for
+  decoded, detected, tracked, written, abandoned and intentionally skipped frames.
+- Connected stage settings to `configs/pipeline.yaml` and the shared validated
+  `RunOptions` object, preserving the original three positional constructor arguments.
+  The dashboard accepts `--config` and carries stage settings into each job.
+- Resolved Auto, CPU or CUDA once across the active stages. Actual device, requested
+  device, precision, tracking mode, confirmation count, execution mode and effective
+  options are reported. Runtime cache reuse is keyed by model paths and compatible
+  effective inference settings. Concurrent direct runs are rejected and failed processing
+  invalidates the cache for a clean subsequent run.
+- Optimized YOLO output transfer by moving the complete Ultralytics box tensor to the
+  CPU before processing individual detections. Retained the existing full-frame copy
+  that protects source ownership and independent detection/tracker crops.
+- Replaced the buffer's retained observation lists with a count and one best independently
+  owned crop per pending anonymous identity. Scores are computed on arrival; a strictly
+  better score replaces the best crop and equal scores keep the earliest observation.
+  Distinct-frame counting, TTL, capacity eviction, source metadata, 15-frame default,
+  and one confirmation per identity are preserved.
+- Made ReID refresh configurable. Explicit `tracking.use_reid: false` uses ByteTrack
+  session IDs without loading OSNet or substituting fake embeddings. Clothing inference
+  can be disabled or run once per confirmed source crop. The dashboard reports actual
+  confirmation counts independently of fashion results and recognizes disabled optional
+  models in readiness checks.
+
+### Modified files
+
+- `configs/pipeline.yaml`, `src/pipeline/configuration.py` - validated runtime settings.
+- `src/pipeline/workers.py`, `src/pipeline/video_runner.py` - ordered transport, cleanup,
+  cache/device management, configuration integration and frame accounting.
+- `src/buffer/person_buffer.py`, `src/detection/person_detector.py`, `src/tracking/stage.py`
+  - bounded crop retention, batch box transfer and explicit tracking mode.
+- `scripts/dashboard.py`, `src/pipeline/dashboard.py`, `src/pipeline/dashboard.html`
+  - configuration, job startup recovery, readiness and actual run status.
+- `tests/unit/test_pipeline_workers.py`, `tests/unit/test_configuration.py`,
+  `tests/unit/test_dashboard.py`, `tests/unit/tracking/test_buffer.py`,
+  `tests/unit/detection/test_detection.py`, `tests/integration/test_video_runner.py`
+  - lifecycle, ownership, parity, configuration and runtime regression tests.
+- `docs/dashboard.md`, `docs/tracking.md`, `docs/PROGRESS.md` - updated runtime guidance
+  and checkpoint.
+
+### Technical decisions
+
+- Default execution remains threaded with eight packets per queue. The sequential
+  option exists inside the shared runner for parity; the standalone CLI and benchmark
+  interfaces remain subsequent phases. Queue capacity and pending-image limits bound
+  counts; bytes depend on source resolution, crop size and people per frame.
+- Detection and ByteTrack advance on each decoded input frame. Cancellation may abandon
+  decoded packets already in flight; `abandoned_frames = decoded_frames - frames`.
+  `skipped_frames` is zero because no deliberate detection-frame skipping is introduced.
+  Native inference and video operations require cooperative shutdown after returning.
+- YOLO's installed `stream_inference` already uses `smart_inference_mode`; OSNet and
+  SegFormer retain their existing `torch.inference_mode()` contexts. FP32 remains the
+  validated default. Explicit `half=False` produced deprecation warnings in the local
+  Ultralytics release; the existing default was retained and verified through the real
+  backend's `fp16=False` flag on both CPU and CUDA. FP16 was not enabled because its
+  numerical/output behavior has not been validated.
+- No changes to shared core schemas or ABC method signatures. Model paths remain
+  explicit local command-line settings; the runtime YAML reader consumes stage settings
+  while the model-name and storage-policy reference entries remain documented for later work.
+- Fashion keeps its existing one-shot source-frame policy, or is explicitly disabled.
+  Periodic fashion refresh and expanded retention/output semantics remain unimplemented.
+
+### Isolated performance measurements
+
+Compared the Phase 1 implementation at `168e629` with the current code on the existing
+Windows environment. Measurements used generated arrays and device-resident synthetic
+box tensors; no personal recordings or results were retained.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Retained pending crop payloads after 14 of 15 observations for 16 identities, BGR 480×240 | 77,414,400 bytes | 5,529,600 bytes |
+| Buffer processing, median of seven alternating trials with OpenCV limited to one thread for the measurement process | 0.2796 s | 0.0895 s |
+| CUDA box extraction plus frame/crop handling, median per frame over five alternating trials of 30 iterations, 50 device-resident Ultralytics boxes | 17.193 ms | 6.722 ms |
+
+The selected person IDs, source frames, boxes and crop bytes matched in each buffer
+trial; CUDA detection boxes, confidences and crop bytes also matched. The pending-crop
+payload dropped by a factor of 14. An earlier buffer run with OpenCV's ambient thread
+configuration showed noisy medians of 0.3189 and 0.3130 seconds (five alternating trials);
+the single-thread measurement controls that variable only in its own process. CUDA
+box timings included synchronization before and after each trial. The measurement
+uses actual device tensors and injected model outputs, isolating box extraction and
+crop handling from neural-network inference. Full video throughput and model quality
+are still to be measured with the planned benchmark and authorized data.
+
+### Validation commands and actual results
+
+| Check | Actual result |
+| --- | --- |
+| `uv run --no-sync pytest -q -o addopts= tests/unit/test_pipeline_workers.py tests/unit/test_configuration.py tests/unit/tracking/test_buffer.py tests/unit/detection/test_detection.py tests/integration/test_video_runner.py tests/integration/test_tracking_flow.py tests/unit/test_dashboard.py` | 85 passed in 7.98 seconds. |
+| `uv run --no-sync pytest -q` | 509 passed, 2 skipped in 10.95 seconds; 100% measured `src.core` coverage. |
+| `uv run --no-sync ruff check .` | All checks passed. |
+| `uv run --no-sync ruff format --check .` | 89 files already formatted. |
+| `uv run --no-sync python -m scripts.dashboard --help` | Passed; verified `--config` and existing flags. |
+| `node --check` on the extracted inline script in `dashboard.html` | Passed (one script). |
+| Real local YOLO/OSNet runtime smoke with generated six-frame 64×64 video, detector size 320, queue capacity 1 | CPU, CUDA and Auto runs completed all six frames and produced archives. Actual YOLO backend `fp16=False` and OSNet parameter dtype FP32 verified on both devices; Auto reused the CUDA cache. All runs had zero detections/confirmations, so real OSNet extraction and lazy SegFormer inference were not exercised. |
+| Initial separate lightweight environment test | Collection failed because `supervision` and its required runtime dependencies were absent from the existing `.venv-ci`. |
+| `$env:UV_PROJECT_ENVIRONMENT = '.venv-ci'` then `uv sync --locked --group vision-tests --inexact --no-install-package torch --no-install-package torchvision` | Restored the separate lightweight environment with 26 missing locked packages. The inference environment and repository dependency definitions were preserved. |
+| `uv run --no-sync pytest -q` with `UV_PROJECT_ENVIRONMENT=.venv-ci` | After repair, 466 passed, 3 skipped in 21.24 seconds; 100% measured `src.core` coverage. Verified torch absent and supervision present in this environment. |
+| Inference environment version recheck after lightweight repair | torch 2.9.0+cu128, torchvision 0.24.0+cu128, CUDA available. |
+| `git diff --check` | Passed. |
+
+The final inference-suite skips remain the two opt-in pretrained tests from Phases 0–1.
+The synthetic runtime smoke used existing local checkpoints and a temporary generated
+video; OpenCV emitted the existing VP80 codec-tag fallback and torchreid reported
+its optional Cython evaluation extension unavailable. All three runs and exports completed.
+Real person-video accuracy, full live browser validation, and controlled end-to-end
+throughput remain unverified. No models or inference-framework distributions were replaced.
+
+### Remaining issues
+
+- The standalone CLI and live OpenCV display are pending Phase 3. Comparable benchmark
+  reporting, queue utilization, GPU resource sampling and detailed latency metrics
+  remain Phase 4 work.
+- Periodic clothing refresh, expanded structured exports, aggregate analytics and
+  configurable image retention remain for later analysis/output work. No stale masks
+  or appearance embeddings are persisted across videos.
+- The default detection/identity thresholds have not been calibrated on labeled real
+  footage. Native inference that fails to return cannot be forcibly interrupted by
+  the cooperative worker lifecycle.
+
+### Next phase
+
+Phase 3 - standalone CLI and OpenCV visualization using the validated shared runner.
+Await authorization before beginning.
+
+### Commit reference
+
+The Phase 2 implementation commit hash will be recorded after the local commit is created.

@@ -16,7 +16,8 @@ Open the printed local URL. Keep the terminal running. Stop it with Ctrl+C.
 The Windows `start_dashboard.cmd` launcher runs the same command.
 Use `--port 8766` if the default port is occupied; open the newly printed URL.
 
-1. Check that all four model-readiness indicators say READY.
+1. Check that all enabled model-readiness indicators say READY. Explicitly disabled
+   optional stages are marked OFF.
 2. Choose or drop a video, up to 512 MB. MP4 is recommended for the original browser
    preview; AVI/MOV/MKV support depends on installed browser and decoder codecs.
 3. Start with 300 frames and Auto compute. Auto selects CUDA when available.
@@ -75,8 +76,34 @@ All weights remain outside Git.
   startup can be slower than subsequent frame processing.
 - The first `max_frames` decoded frames are processed. Constant-rate video is assumed.
   Detection, tracking and fashion/storage overlap in three threads with two bounded
-  eight-packet queues. Live cameras, audio preservation and cross-video galleries
+  eight-packet queues by default. Live cameras, audio preservation and cross-video galleries
   are not part of this test dashboard.
+
+## Runtime configuration
+
+The dashboard loads `configs/pipeline.yaml` at startup. To use another configuration,
+pass `--config` followed by its path, then restart the dashboard after any changes.
+The validated `RunOptions` object is also available to programmatic `VideoRunner` callers.
+The three existing browser controls override the run's frame limit, requested device
+and annotated output width; other stage settings come from the loaded configuration.
+
+| YAML setting | Default | Effect |
+| --- | --- | --- |
+| `detection.image_size` / `detection.confidence` | `640` / `0.1` | YOLO inference size and person detection threshold. |
+| `detection.device` / `fashion.device` | `auto` / `auto` | Initial shared device request. Explicit CPU and CUDA choices must agree. Auto resolves to CUDA when available, otherwise CPU. |
+| `tracking.use_reid` | `true` | OSNet appearance association. Set `false` for explicit ByteTrack-only session IDs when appearance matching is unavailable or unnecessary. |
+| `tracking.reid_refresh_frames` | `15` | Interval between appearance-gallery refresh attempts for known tracks. New tracks still require an initial valid embedding when ReID is enabled. |
+| `buffer.confirmation_frames` | `15` | Number of distinct valid observations required per anonymous person. |
+| `buffer.ttl_seconds` / `buffer.max_pending` | `30.0` / `256` | Incomplete observation expiry and pending-person capacity. |
+| `buffer.min_crop_pixels` / `buffer.min_sharpness` | `64` / `0.0` | Quality eligibility thresholds. |
+| `fashion.enabled` | `true` | One fashion inference per confirmed identity; `false` disables clothing inference while leaving tracking and confirmation active. |
+| `pipeline.queue_size` | `8` | Maximum packets per FIFO in threaded mode. |
+| `pipeline.execution_mode` | `threaded` | Three overlapping stages or the same stages executed sequentially for comparison and diagnosis. |
+
+The local model filenames and OSNet architecture remain selectable using the existing
+dashboard command-line flags. The SegFormer checkpoint remains pinned to the documented
+revision. Storage and model-name entries in the YAML are reference values for later
+configuration work. Current processing uses FP32 model inference; FP16 is not enabled.
 
 ## Local artifacts and access
 
@@ -126,14 +153,19 @@ VP80 tag fallback while successfully writing and decoding WebM on the tested set
 
 The HTTP job thread handles fashion inference, rendering and storage. Two dedicated
 workers handle detection/decoding and tracking/ReID. Ordered bounded queues apply
-backpressure; no frames are dropped. Queue limits bound packet counts, not bytes.
-Models are private to their stage. Tracker and identity state reset after every run.
-Cancellation and failures stop queue waits and join producers before releasing state.
+backpressure; a normal completed run processes each decoded frame once. Queue limits
+bound packet counts, and each incomplete person retains one best crop. Cancellation
+stops queue waits, joins started producers and releases abandoned packet references
+before resetting session state. An in-progress native operation must return before its
+worker can finish. Failed worker operations, including reader cleanup, propagate to the job.
+The optional sequential mode uses the same stage functions without intermediate queues.
 
 Threads overlap native inference and I/O, but a shared GPU can remain the bottleneck.
-They do not guarantee real-time speed. Inference models are reused for subsequent runs on the same device, while tracker,
-gallery and buffer state remain independent. Switching device reloads the models. The
-first clothing confirmation after loading includes lazy SegFormer initialization. Processing FPS includes
+They do not guarantee real-time speed. Inference models are reused for subsequent runs
+with the same resolved device and compatible model settings, while tracker, gallery
+and buffer state remain independent. Changing the resolved device or model settings
+reloads the models. The first clothing confirmation after loading includes lazy
+SegFormer initialization. Processing FPS includes
 that lazy load but excludes the initial detector and ReID setup. Use CUDA and compare
 identical clips/frame limits when measuring performance. Small or occluded people
 can still produce missed detections or unstable identities; threading does not fix
@@ -144,7 +176,11 @@ cost on high-resolution inputs. Select Original resolution to preserve output si
 or 640 pixels for a quick preview. This changes only the rendered video, not detection,
 tracking, selected clothing crops or stored masks. No upscaling is performed.
 Reports include per-stage elapsed seconds (overlapping, not additive wall time) and
-the output width limit for reproducible comparisons.
+the effective run options for reproducible comparisons. `decoded_frames` counts frames
+successfully read, `detected_frames` and `tracked_frames` count completed stage calls,
+and `frames` counts annotated frames written. `abandoned_frames` is decoded minus
+written frames, which can be nonzero after cancellation. `skipped_frames` is zero in
+the current architecture; detection and tracker advancement occur for each input frame.
 
 ## Inspecting missing body or clothing regions
 

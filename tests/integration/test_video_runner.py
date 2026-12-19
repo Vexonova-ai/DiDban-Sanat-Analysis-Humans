@@ -67,6 +67,8 @@ def test_full_run_creates_playable_video_report_and_archive(tmp_path, input_vide
         input_video, output, RunOptions(), events.append, Event(), preview_store=previews
     )
     assert report["state"] == "completed" and report["frames"] == 25
+    assert report["decoded_frames"] == report["detected_frames"] == report["tracked_frames"] == 25
+    assert report["abandoned_frames"] == report["skipped_frames"] == 0
     assert report["people"] == 1 and len(report["results"]) == 1
     source_frame = report["results"][0]["frame_id"]
     assert source_frame < 18  # selected provenance is not the confirmation frame
@@ -105,6 +107,9 @@ def test_cancel_releases_writer_and_produces_partial_report(tmp_path, input_vide
         input_video, output, RunOptions(), emit, cancel, preview_store=previews
     )
     assert report["state"] == "cancelled" and report["frames"] == 5
+    assert report["decoded_frames"] >= report["detected_frames"] >= report["tracked_frames"] >= 5
+    assert report["abandoned_frames"] == report["decoded_frames"] - 5
+    assert report["skipped_frames"] == 0
     with ZipFile(output / "results.zip") as archive:
         assert archive.read("preview.jpg") == previews.snapshot().jpeg
     assert previews.snapshot().frame_id == 4
@@ -247,7 +252,10 @@ def test_invalid_video_fails_before_loading_models(tmp_path):
         )
 
 
-def test_repeated_runs_reuse_models_without_reusing_identities(tmp_path, input_video):
+def test_repeated_runs_reuse_models_without_reusing_identities(tmp_path, input_video, monkeypatch):
+    monkeypatch.setattr(
+        "src.pipeline.video_runner.resolve_device", lambda x: "cuda" if x == "auto" else x
+    )
     runner = VideoRunner(ModelPaths(input_video, input_video))
     first = runner.run(input_video, tmp_path / "first", RunOptions(), lambda _: None, Event())
     models = runner._inference
@@ -255,8 +263,134 @@ def test_repeated_runs_reuse_models_without_reusing_identities(tmp_path, input_v
     assert runner._inference is models
     assert first["results"] == second["results"]
     assert first["people"] == second["people"] == 1
+    runner.run(input_video, tmp_path / "cuda", RunOptions(device="cuda"), lambda _: None, Event())
+    assert runner._inference is models
     runner.run(input_video, tmp_path / "cpu", RunOptions(device="cpu"), lambda _: None, Event())
     assert runner._inference is not models
+
+
+def test_threaded_and_sequential_use_same_stages_and_confirmation_policy(tmp_path, input_video):
+    runner = VideoRunner(ModelPaths(input_video, input_video))
+    threaded = runner.run(
+        input_video,
+        tmp_path / "threaded",
+        RunOptions(device="cpu", queue_size=1, confirmation_frames=4),
+        lambda _: None,
+        Event(),
+    )
+    sequential = runner.run(
+        input_video,
+        tmp_path / "sequential",
+        RunOptions(device="cpu", execution_mode="sequential", confirmation_frames=4),
+        lambda _: None,
+        Event(),
+    )
+    for report in (threaded, sequential):
+        assert report["device"] == "cpu" and report["precision"] == "fp32"
+        assert report["frames"] == report["decoded_frames"] == report["tracked_frames"] == 25
+        assert report["confirmed"] == len(report["results"]) == 1
+        record = report["results"][0]
+        assert record["frame_id"] < 7
+    assert threaded["queue_capacity"] == 1 and sequential["queue_capacity"] == 0
+    assert threaded["results"] == sequential["results"]
+
+
+def test_runtime_applies_model_options_and_reid_refresh(tmp_path, input_video, monkeypatch):
+    detector_args = []
+    reid_calls = []
+    fashion_calls = []
+
+    class Detector(SyntheticDetector):
+        def __init__(self, *args, **kwargs):
+            detector_args.append(kwargs)
+
+    class ReID(SyntheticReID):
+        def extract(self, image):
+            reid_calls.append(True)
+            return super().extract(image)
+
+    class Fashion(SyntheticFashion):
+        def predict(self, person):
+            fashion_calls.append(person.person_id)
+            return super().predict(person)
+
+    monkeypatch.setattr("src.detection.person_detector.PersonDetector", Detector)
+    monkeypatch.setattr("src.tracking.reid_model.ReIDModel", ReID)
+    monkeypatch.setattr("src.fashion.fashion_model.FashionModel", Fashion)
+    report = VideoRunner(ModelPaths(input_video, input_video)).run(
+        input_video,
+        tmp_path / "configured",
+        RunOptions(
+            device="cpu",
+            detector_image_size=320,
+            detector_confidence=0.25,
+            reid_refresh_frames=5,
+            confirmation_frames=4,
+        ),
+        lambda _: None,
+        Event(),
+    )
+    assert detector_args == [{"conf": 0.25, "image_size": 320, "device": "cpu"}]
+    assert len(reid_calls) == 5
+    assert len(fashion_calls) == report["confirmed"] == 1
+
+
+def test_explicit_bytetrack_only_and_disabled_fashion_skip_optional_models(
+    tmp_path, input_video, monkeypatch
+):
+    def forbidden(*args, **kwargs):
+        pytest.fail("A disabled model must not be constructed")
+
+    monkeypatch.setattr("src.tracking.reid_model.ReIDModel", forbidden)
+    monkeypatch.setattr("src.fashion.fashion_model.FashionModel", forbidden)
+    runner = VideoRunner(ModelPaths(input_video, input_video))
+    options = RunOptions(device="cpu", use_reid=False, fashion_enabled=False)
+    for name in ("first", "second"):
+        report = runner.run(input_video, tmp_path / name, options, lambda _: None, Event())
+        assert report["tracking_mode"] == "ByteTrack only" and not report["fashion_enabled"]
+        assert report["people"] == report["confirmed"] == 1
+        assert report["results"] == [] and report["frames"] == 25
+
+
+def test_inference_failure_invalidates_runtime_and_next_session_can_run(
+    tmp_path, input_video, monkeypatch
+):
+    class FailingDetector(SyntheticDetector):
+        def detect(self, frame):
+            if frame.frame_id == 7:
+                raise RuntimeError("detector failed")
+            return super().detect(frame)
+
+    runner = VideoRunner(ModelPaths(input_video, input_video))
+    monkeypatch.setattr("src.detection.person_detector.PersonDetector", FailingDetector)
+    with pytest.raises(RuntimeError, match="detector failed"):
+        runner.run(input_video, tmp_path / "failed", RunOptions(), lambda _: None, Event())
+    assert runner._inference is None
+    monkeypatch.setattr("src.detection.person_detector.PersonDetector", SyntheticDetector)
+    report = runner.run(input_video, tmp_path / "retried", RunOptions(), lambda _: None, Event())
+    assert report["frames"] == 25 and report["confirmed"] == 1
+
+
+def test_runtime_rejects_concurrent_sessions(tmp_path, input_video):
+    runner = VideoRunner(ModelPaths(input_video, input_video))
+    loading, release = Event(), Event()
+
+    def emit(event):
+        if event.get("phase") == "Loading models":
+            loading.set()
+            assert release.wait(5)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(
+            runner.run, input_video, tmp_path / "first", RunOptions(), emit, Event()
+        )
+        try:
+            assert loading.wait(5)
+            with pytest.raises(RuntimeError, match="already processing"):
+                runner.run(input_video, tmp_path / "second", RunOptions(), lambda _: None, Event())
+        finally:
+            release.set()
+        assert future.result(5)["frames"] == 25
 
 
 @pytest.mark.parametrize("width", [-1, 100, True, 1280.0])

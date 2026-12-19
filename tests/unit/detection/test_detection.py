@@ -50,6 +50,23 @@ def test_detector_and_empty_stage() -> None:
     assert model.predict.call_count == 2
 
 
+def test_detector_transfers_the_complete_box_batch_before_iterating():
+    frame = FrameData(0, 0.0, np.zeros((8, 10, 3), dtype=np.uint8))
+    box = Mock()
+    box.conf.item.return_value = 0.9
+    box.cls.item.return_value = 0
+    box.xyxy = [Mock()]
+    box.xyxy[0].cpu().tolist.return_value = [1, 2, 4, 6]
+    boxes = Mock()
+    boxes.cpu.return_value = [box, box]
+    model = Mock()
+    model.predict.return_value = [SimpleNamespace(boxes=boxes)]
+    detections = PersonDetector(model=model).detect(frame)
+    boxes.cpu.assert_called_once_with()
+    assert [det.bbox for det in detections] == [(1, 2, 4, 6), (1, 2, 4, 6)]
+    assert not np.shares_memory(detections[0].crop, frame.image)
+
+
 def test_missing_weights(tmp_path: Path) -> None:
     with pytest.raises(ModelLoadError):
         PersonDetector(tmp_path / "missing.pt")

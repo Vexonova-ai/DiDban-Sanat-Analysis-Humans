@@ -7,14 +7,22 @@ detection:
 tracking:
   algorithm: bytetrack
   reid_model: osnet_x1_0
+  use_reid: true
+  reid_refresh_frames: 15
 buffer:
   confirmation_frames: 15
+  ttl_seconds: 30.0
+  max_pending: 256
+  min_crop_pixels: 64
+  min_sharpness: 0.0
 fashion:
   model: mattmdjaga/segformer_b2_clothes
   device: auto
+  enabled: true
 pipeline:
   workers: 3
   queue_size: 8
+  execution_mode: threaded
 storage:
   output_dir: outputs/
   save_masks: true

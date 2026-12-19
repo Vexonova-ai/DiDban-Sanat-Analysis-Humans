@@ -17,19 +17,26 @@ Embeddings are refreshed according to IdentityConfig; unknown poor-quality crops
 are withheld until a valid embedding can be extracted. New competing tracks that
 resemble the same lost identity are still resolved in call order; this is not global
 multi-object appearance assignment. Ambiguous gallery matches get new identities.
+Explicit ByteTrack-only mode uses the track ID as the anonymous session person ID,
+with no appearance-based reassociation. The same confirmation quality rules apply.
 
 Call TrackingStage.reset before each video, and create a fresh MaskStorage session.
-Stage instances belong to a single worker. Thread queues, cancellation and a full
-application remain Role 04 work; the verification script is a sequential harness.
+Stage instances belong to a single worker. The shared video runner owns bounded
+thread queues, cancellation and session lifecycle. The legacy verification script
+is a separate sequential diagnostic.
 
 ## Buffer and quality policy
 
-- Confirm after 15 valid distinct frame observations, not necessarily consecutive.
-- Preserve the selected crop's frame ID, timestamp and bbox; copy published arrays.
+- Confirm after 15 valid distinct frame observations by default; observations need
+  not be consecutive. The required count is configurable.
+- Score valid observations at arrival. Retain the best independent crop, replacing
+  it only for a strictly better score, so ties preserve the earliest observation.
+  Transfer that crop with its original frame ID, timestamp and bbox on confirmation.
 - Send each anonymous person ID only once per video, even after pending TTL expiry.
 - Expire incomplete observations after 30 seconds without a valid observation.
-  Empty packets advance expiration. Keep at most 256 incomplete identities and at
-  most 15 crops each; capacity eviction removes the least recently observed entry.
+  Empty packets advance expiration. Keep at most 256 incomplete identities by
+  default and one best crop each; capacity eviction removes the least recently
+  observed entry.
 - Default validity requires at least 64 crop pixels. Sharpness uses grayscale
   Laplacian variance; score combines log sharpness and log area. Top/left border
   contact halves the score. The shared schema lacks original frame dimensions,

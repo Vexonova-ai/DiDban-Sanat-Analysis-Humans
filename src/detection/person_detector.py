@@ -52,7 +52,12 @@ class PersonDetector(IPersonDetector):
         )[0]
         output = []
         h, w = frame.image.shape[:2]
-        for box in result.boxes:
+        boxes = result.boxes
+        # Ultralytics Boxes owns a single tensor; transfer it once before scalar access.
+        transfer = getattr(boxes, "cpu", None)
+        if callable(transfer):
+            boxes = transfer()
+        for box in boxes:
             confidence = float(box.conf.item())
             coords = box.xyxy[0].cpu().tolist()
             if not all(math.isfinite(v) for v in [*coords, confidence]):

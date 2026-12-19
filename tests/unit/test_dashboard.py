@@ -4,12 +4,13 @@ import http.client
 import json
 import socket
 from pathlib import Path
+from threading import Thread
 
 import numpy as np
 import pytest
 
-from src.pipeline.dashboard import MAX_UPLOAD, JobManager
-from src.pipeline.video_runner import RunOptions
+from src.pipeline.dashboard import MAX_UPLOAD, JobManager, model_status
+from src.pipeline.video_runner import ModelPaths, RunOptions
 from tests.fixtures.dashboard_http import credentials, request, serve_dashboard
 
 
@@ -115,6 +116,66 @@ def test_worker_failure_is_reported_and_next_run_can_start(tmp_path):
         assert "preview" not in manager.snapshot(key)
         with pytest.raises(KeyError):
             manager.preview(key)
+
+
+def test_pipeline_defaults_are_preserved_by_dashboard_run_settings(tmp_path):
+    class Runner:
+        def run(self, video, root, options, emit, cancel, *, preview_store=None):
+            assert options.queue_size == 2 and options.confirmation_frames == 4
+            assert options.device == "cpu" and options.max_frames == 8
+            return {"state": "completed"}
+
+    manager = JobManager(
+        tmp_path, Runner(), RunOptions(device="cpu", queue_size=2, confirmation_frames=4)
+    )
+    upload = manager.register(Path("synthetic.video"))
+    with serve_dashboard(manager) as server:
+        headers = credentials(server)
+        code, _, body = request(server, "GET", "/api/health", headers=headers)
+        assert code == 200 and json.loads(body)["device"] == "cpu"
+        payload = json.dumps({"upload_id": upload, "max_frames": 8})
+        code, _, body = request(server, "POST", "/api/jobs", payload, headers)
+        assert code == 202
+        manager.thread.join(5)
+        assert manager.snapshot(json.loads(body)["id"])["state"] == "completed"
+
+
+def test_configured_optional_models_do_not_block_readiness(tmp_path, monkeypatch):
+    detector = tmp_path / "detector.pt"
+    detector.touch()
+    imported = []
+
+    def find_spec(name):
+        imported.append(name)
+        return object()
+
+    monkeypatch.setattr("src.pipeline.dashboard.importlib.util.find_spec", find_spec)
+    checks = model_status(
+        ModelPaths(detector, tmp_path / "missing-reid.pth"),
+        RunOptions(use_reid=False, fashion_enabled=False),
+    )
+    assert all(check["ready"] for check in checks)
+    assert checks[1]["enabled"] is checks[2]["enabled"] is False
+    assert "torchreid" not in imported and "transformers" not in imported
+
+
+def test_job_start_failure_does_not_leave_running_state(tmp_path, monkeypatch):
+    manager = JobManager(tmp_path, ControlledRunner())
+    upload = manager.register(Path("synthetic.video"))
+    start = Thread.start
+
+    def fail(_):
+        raise RuntimeError("Cannot start thread")
+
+    monkeypatch.setattr(Thread, "start", fail)
+    with pytest.raises(ValueError, match="Cannot start an analysis worker"):
+        manager.start(upload, RunOptions())
+    assert not manager.jobs and manager.thread is None
+    monkeypatch.setattr(Thread, "start", start)
+    key = manager.start(upload, RunOptions())
+    manager.stop(key)
+    manager.thread.join(5)
+    assert manager.snapshot(key)["state"] == "cancelled"
 
 
 @pytest.mark.parametrize("value", [0, -1, 20001, True, 1.5])
