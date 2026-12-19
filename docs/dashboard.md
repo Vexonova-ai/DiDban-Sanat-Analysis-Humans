@@ -178,8 +178,9 @@ tracking, selected clothing crops or stored masks. No upscaling is performed.
 Reports include per-stage elapsed seconds (overlapping, not additive wall time) and
 the effective run options for reproducible comparisons. `decoded_frames` counts frames
 successfully read, `detected_frames` and `tracked_frames` count completed stage calls,
-and `frames` counts annotated frames written. `abandoned_frames` is decoded minus
-written frames, which can be nonzero after cancellation. `skipped_frames` is zero in
+and `frames` counts processed annotated frames (written to video when export is enabled).
+`abandoned_frames` is decoded minus processed frames, which can be nonzero after
+cancellation. `skipped_frames` is zero in
 the current architecture; detection and tracker advancement occur for each input frame.
 
 ## Inspecting missing body or clothing regions

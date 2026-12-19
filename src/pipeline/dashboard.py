@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 from uuid import uuid4
 
 from src.pipeline.preview import PreviewFrame, PreviewStore
-from src.pipeline.video_runner import FASHION_MODEL, FASHION_REVISION, ModelPaths, RunOptions
+from src.pipeline.video_runner import ModelPaths, RunOptions
 
 MAX_UPLOAD = 512 * 1024 * 1024
 STATIC = Path(__file__).with_name("dashboard.html")
@@ -35,7 +35,9 @@ def model_status(models: ModelPaths, options: RunOptions | None = None) -> list[
         from huggingface_hub import try_to_load_from_cache
 
         def exists(name: str) -> bool:
-            path = try_to_load_from_cache(FASHION_MODEL, name, revision=FASHION_REVISION)
+            path = try_to_load_from_cache(
+                models.fashion_model, name, revision=models.fashion_revision
+            )
             return isinstance(path, str) and Path(path).is_file()
 
         cached = (
@@ -366,6 +368,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 if not all(check["ready"] for check in self.server.checks):
                     raise ValueError("Model setup is incomplete. See the readiness panel.")
                 defaults = self.server.manager.defaults
+                if data.get("max_frames", defaults.max_frames) is None:
+                    raise ValueError("Frame limit must be between 1 and 20,000")
                 options = replace(
                     defaults,
                     max_frames=data.get("max_frames", defaults.max_frames),

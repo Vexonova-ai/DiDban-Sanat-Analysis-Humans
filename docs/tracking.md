@@ -23,7 +23,8 @@ with no appearance-based reassociation. The same confirmation quality rules appl
 Call TrackingStage.reset before each video, and create a fresh MaskStorage session.
 Stage instances belong to a single worker. The shared video runner owns bounded
 thread queues, cancellation and session lifecycle. The legacy verification script
-is a separate sequential diagnostic.
+invokes the shared runner in sequential mode by default. See [the standalone CLI
+guide](cli.md) for threaded and live usage.
 
 ## Buffer and quality policy
 

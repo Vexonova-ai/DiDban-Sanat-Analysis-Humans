@@ -56,7 +56,7 @@ class VideoRenderer:
             cv2.rectangle(output, (x1, y1), (x2 - 1, y2 - 1), (0, 255, 0), 1)
             cv2.putText(
                 output,
-                str(track.person_id),
+                f"Person {track.person_id} | Track {track.track_id}",
                 (x1, max(10, y1)),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.4,

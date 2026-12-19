@@ -24,6 +24,15 @@ the video, masks and JSON report. All uploads and results stay on this computer.
 See [dashboard setup and testing](docs/dashboard.md) for model setup, limitations and
 the exact validation performed. Runtime checks are not real-world accuracy measurements.
 
+## Standalone video analysis
+
+```powershell
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --live --export
+```
+
+Use `--headless` for console-only processing. See [the standalone CLI guide](docs/cli.md)
+for configuration, keyboard controls, output formats, and examples.
+
 ## Future architecture
 
 ```mermaid

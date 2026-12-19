@@ -66,7 +66,12 @@ def test_oversized_upload_and_invalid_settings(service):
     headers = credentials(service)
     oversized = dict(headers, **{"Content-Length": str(MAX_UPLOAD + 1)})
     assert request(service, "POST", "/api/uploads", b"", oversized)[0] == 400
-    for settings in ({"max_frames": True}, {"max_frames": -1}, {"device": "wrong"}):
+    for settings in (
+        {"max_frames": True},
+        {"max_frames": -1},
+        {"max_frames": None},
+        {"device": "wrong"},
+    ):
         assert request(service, "POST", "/api/jobs", json.dumps(settings), headers)[0] == 400
 
 

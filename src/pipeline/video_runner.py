@@ -29,6 +29,8 @@ class ModelPaths:
     detector: Path
     reid: Path
     reid_model: str = "osnet_x1_0"
+    fashion_model: str = FASHION_MODEL
+    fashion_revision: str = FASHION_REVISION
 
 
 class VideoRunner:
@@ -49,12 +51,21 @@ class VideoRunner:
         cancel: Event,
         *,
         preview_store: PreviewStore | None = None,
+        frame_sink: Callable[[np.ndarray, dict], None] | None = None,
     ) -> dict:
-        """Process ordered frames; emit snapshots and always release native resources."""
+        """Process ordered frames; a synchronous frame sink receives read-only annotated images."""
         if not self._run_lock.acquire(blocking=False):
             raise RuntimeError("This inference runtime is already processing a video")
         try:
-            return self._run(video, root, options, emit, cancel, preview_store=preview_store)
+            return self._run(
+                video,
+                root,
+                options,
+                emit,
+                cancel,
+                preview_store=preview_store,
+                frame_sink=frame_sink,
+            )
         finally:
             self._run_lock.release()
 
@@ -67,6 +78,7 @@ class VideoRunner:
         cancel: Event,
         *,
         preview_store: PreviewStore | None,
+        frame_sink: Callable[[np.ndarray, dict], None] | None,
     ) -> dict:
         import cv2
 
@@ -96,7 +108,9 @@ class VideoRunner:
                 raise ValueError("Cannot decode this video or determine its frame rate")
         finally:
             probe.release()
-        total = min(int(count), options.max_frames) if math.isfinite(count) and count > 0 else None
+        total = int(count) if math.isfinite(count) and count > 0 else None
+        if total is not None and options.max_frames is not None:
+            total = min(total, options.max_frames)
         cancelled_before_processing = {
             "state": "cancelled",
             "phase": "Stopped",
@@ -168,8 +182,9 @@ class VideoRunner:
             if options.fashion_enabled:
                 fashion = FashionModel(
                     device=device,
+                    model_id=self.models.fashion_model,
                     local_files_only=True,
-                    revision=FASHION_REVISION,
+                    revision=self.models.fashion_revision,
                     attributes=AttributeExtractor(colors=True),
                 )
             self._inference = detection, reid, fashion
@@ -196,7 +211,11 @@ class VideoRunner:
         storage = DataStorage(root, MaskStorage(root, "records"))
         renderer = VideoRenderer()
         writer = None
+        video_name = f"annotated.{options.video_format}"
         seen, results = set(), []
+        confirmations = []
+        tracked_observations = 0
+        display_wait_seconds = 0.0
         frames, started = 0, perf_counter()
         decoded_frames, detected_frames, tracked_frames, confirmed_count = 0, 0, 0, 0
         preview_warning = None
@@ -205,7 +224,7 @@ class VideoRunner:
         def detect_frames() -> Iterator[DetectionPacket]:
             nonlocal decoded_frames, detected_frames
             with VideoReader(video) as reader:
-                for _ in range(options.max_frames):
+                while options.max_frames is None or decoded_frames < options.max_frames:
                     if cancel.is_set():
                         break
                     frame = reader.read()
@@ -248,7 +267,12 @@ class VideoRunner:
                         raise PipelineError("Tracked frames must be contiguous and ordered")
                     step = perf_counter()
                     seen.update(track.person_id for track in tracks)
+                    tracked_observations += len(tracks)
                     confirmed_count += len(confirmed)
+                    confirmations.extend(
+                        {"person_id": person.person_id, "frame_id": person.frame_id}
+                        for person in confirmed
+                    )
                     current_masks = []
                     for person in confirmed:
                         if fashion is None:
@@ -293,18 +317,39 @@ class VideoRunner:
                         )
                         height -= height % 2
                         image = cv2.resize(image, (options.output_width, height))
-                    if writer is None:
-                        writer = cv2.VideoWriter(
-                            str(root / "annotated.webm"),
-                            cv2.VideoWriter_fourcc(*"VP80"),
-                            fps,
-                            (image.shape[1], image.shape[0]),
-                        )
-                        if not writer.isOpened():
-                            raise RuntimeError("The local OpenCV build cannot encode WebM video")
-                    writer.write(image)
+                    if options.export_video:
+                        if writer is None:
+                            codec = "VP80" if options.video_format == "webm" else "MJPG"
+                            writer = cv2.VideoWriter(
+                                str(root / video_name),
+                                cv2.VideoWriter_fourcc(*codec),
+                                fps,
+                                (image.shape[1], image.shape[0]),
+                            )
+                            if not writer.isOpened():
+                                raise RuntimeError(
+                                    f"Cannot encode {options.video_format.upper()} video at "
+                                    f"{root / video_name}; check the output path or choose "
+                                    "another format"
+                                )
+                        writer.write(image)
                     timings["fashion_storage_render"] += perf_counter() - step
                     frames += 1
+                    if frame_sink is not None and not cancel.is_set():
+                        display_started = perf_counter()
+                        elapsed = display_started - started
+                        frame_sink(
+                            image,
+                            {
+                                "frames": frames,
+                                "total": total,
+                                "input_fps": fps,
+                                "processing_fps": frames / elapsed if elapsed else 0,
+                                "device": device,
+                                "people": len(seen),
+                            },
+                        )
+                        display_wait_seconds += perf_counter() - display_started
                     if frames == 1 or frames % 5 == 0 or confirmed:
                         if preview_store.publish(frame.frame_id, image):
                             preview_warning = None
@@ -317,6 +362,7 @@ class VideoRunner:
                             {
                                 "phase": "Analyzing video",
                                 "frames": frames,
+                                "total": total,
                                 "people": len(seen),
                                 "confirmed": confirmed_count,
                                 "results": list(results),
@@ -357,12 +403,16 @@ class VideoRunner:
             "skipped_frames": 0,
             "total": total,
             "people": len(seen),
+            "tracked_observations": tracked_observations,
             "confirmed": confirmed_count,
+            "confirmations": confirmations,
             "results": results,
             "input_fps": fps,
             "elapsed": elapsed,
+            "elapsed_seconds": elapsed,
+            "display_wait_seconds": display_wait_seconds,
             "processing_fps": frames / elapsed if elapsed else 0,
-            "video": "annotated.webm" if frames else None,
+            "video": video_name if options.export_video and frames else None,
             "preview_frame": latest.frame_id if latest is not None else None,
             "preview_warning": preview_warning,
             "limitations": "Anonymous IDs and heuristic colors; accuracy needs labeled video.",

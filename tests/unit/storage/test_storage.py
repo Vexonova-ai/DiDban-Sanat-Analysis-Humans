@@ -47,14 +47,23 @@ def test_invalid_data_and_write_failure(tmp_path: Path, monkeypatch: pytest.Monk
         store.save(FashionResult(1, 0, {"mask": np.ones((2, 2), dtype=bool)}, {}))
 
 
-def test_render_and_metrics(tmp_path: Path) -> None:
+def test_render_and_metrics(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     image = np.zeros((20, 20, 3), dtype=np.uint8)
     frame = FrameData(0, 0.0, image)
     track = TrackedPerson(0, 0.0, 7, 1, (2, 2, 6, 6), image[2:6, 2:6].copy())
     mask = np.ones((4, 4), dtype=bool)
     result = FashionResult(1, 0, {"region": mask}, {})
+    labels = []
+    put_text = cv2.putText
+
+    def capture_label(image, text, *args):
+        labels.append(text)
+        return put_text(image, text, *args)
+
+    monkeypatch.setattr(cv2, "putText", capture_label)
     rendered = VideoRenderer().render(frame, [track], [result])
     assert rendered.shape == image.shape and rendered.any() and not image.any()
+    assert labels == ["Person 1 | Track 7"]
     with pytest.raises(InvalidFrameError):
         VideoRenderer().render(FrameData(1, 0.1, image), [track], [result])
     # Boundary integration: render, store, then evaluate the same synthetic source.

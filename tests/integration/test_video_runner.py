@@ -9,6 +9,8 @@ import cv2
 import numpy as np
 import pytest
 
+from scripts.analyze_video import main as analyze_main
+from scripts.check_tracking import main as tracking_main
 from src.core.schemas import Detection, FashionResult
 from src.pipeline.dashboard import DashboardHandler, JobManager
 from src.pipeline.preview import PreviewStore
@@ -92,6 +94,115 @@ def test_full_run_creates_playable_video_report_and_archive(tmp_path, input_vide
     assert events[-1]["frames"] == 25
     assert (output / report["results"][0]["source_image"]).is_file()
     assert "Shirt" in report["results"][0]["mask_colors"]
+
+
+@pytest.mark.parametrize("export", [False, True])
+def test_standalone_headless_processing_and_optional_export(
+    tmp_path, input_video, monkeypatch, export
+):
+    def forbidden(*args):
+        pytest.fail("Headless processing must never open a GUI")
+
+    monkeypatch.setattr(cv2, "namedWindow", forbidden)
+    output = tmp_path / "cli"
+    args = [
+        str(input_video),
+        "--detector-weights",
+        str(input_video),
+        "--reid-weights",
+        str(input_video),
+        "--device",
+        "cpu",
+        "--headless",
+        "--output",
+        str(output),
+    ]
+    if export:
+        args += ["--export", "--format", "avi", "--max-frames", "8"]
+    assert analyze_main(args) == 0
+    (session,) = output.iterdir()
+    report = json.loads((session / "report.json").read_text())
+    assert report["frames"] == (8 if export else 25)
+    assert report["device"] == "cpu" and report["display_wait_seconds"] == 0
+    assert report["video"] == ("annotated.avi" if export else None)
+    with ZipFile(session / "results.zip") as archive:
+        assert ("annotated.avi" in archive.namelist()) is export
+        assert "report.json" in archive.namelist()
+    if export:
+        capture = cv2.VideoCapture(str(session / "annotated.avi"))
+        try:
+            assert capture.isOpened() and capture.read()[0]
+            assert capture.get(cv2.CAP_PROP_FRAME_COUNT) == 8
+        finally:
+            capture.release()
+    else:
+        assert not list(session.glob("annotated.*"))
+
+
+def test_tracking_diagnostic_uses_shared_runner_with_legacy_defaults(tmp_path, input_video):
+    output = tmp_path / "legacy"
+    assert (
+        tracking_main(
+            [
+                str(input_video),
+                "--detector-weights",
+                str(input_video),
+                "--reid-weights",
+                str(input_video),
+                "--device",
+                "cpu",
+                "--output",
+                str(output),
+            ]
+        )
+        == 0
+    )
+    (session,) = output.iterdir()
+    report = json.loads((session / "report.json").read_text())
+    assert session.name.startswith("tracking-check-")
+    assert report["execution_mode"] == "sequential" and report["video"] == "annotated.avi"
+    assert report["tracked_observations"] >= 15 and len(report["confirmations"]) == 1
+    assert report["elapsed_seconds"] == report["elapsed"]
+
+
+def test_standalone_reports_missing_or_invalid_input(tmp_path, input_video, capsys):
+    with pytest.raises(SystemExit) as failure:
+        analyze_main([str(tmp_path / "absent.avi")])
+    assert failure.value.code == 2
+    assert "Required local file is missing" in capsys.readouterr().err
+    invalid = tmp_path / "invalid.avi"
+    invalid.write_bytes(b"not a video")
+    assert (
+        analyze_main(
+            [
+                str(invalid),
+                "--detector-weights",
+                str(input_video),
+                "--reid-weights",
+                str(input_video),
+                "--output",
+                str(tmp_path / "cli"),
+            ]
+        )
+        == 1
+    )
+    assert "Cannot decode" in capsys.readouterr().err
+
+
+def test_live_frame_sink_receives_every_annotated_frame(tmp_path, input_video):
+    received = []
+    report = VideoRunner(ModelPaths(input_video, input_video)).run(
+        input_video,
+        tmp_path / "sink",
+        RunOptions(device="cpu", export_video=False),
+        lambda _: None,
+        Event(),
+        frame_sink=lambda image, stats: received.append((image, stats)),
+    )
+    assert [stats["frames"] for _, stats in received] == list(range(1, 26))
+    assert all(stats["total"] == 25 and stats["input_fps"] == 30 for _, stats in received)
+    assert all(stats["processing_fps"] > 0 for _, stats in received)
+    assert report["video"] is None and report["display_wait_seconds"] >= 0
 
 
 def test_cancel_releases_writer_and_produces_partial_report(tmp_path, input_video):

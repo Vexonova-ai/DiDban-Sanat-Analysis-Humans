@@ -11,7 +11,7 @@ import yaml
 class RunOptions:
     """Per-run settings; the first three positional arguments remain compatible."""
 
-    max_frames: int = 300
+    max_frames: int | None = 300
     device: str = "auto"
     output_width: int = 1280
     queue_size: int = 8
@@ -26,9 +26,13 @@ class RunOptions:
     use_reid: bool = True
     fashion_enabled: bool = True
     execution_mode: str = "threaded"
+    export_video: bool = True
+    video_format: str = "webm"
 
     def __post_init__(self) -> None:
-        if type(self.max_frames) is not int or not 1 <= self.max_frames <= 20000:
+        if self.max_frames is not None and (
+            type(self.max_frames) is not int or not 1 <= self.max_frames <= 20000
+        ):
             raise ValueError("Frame limit must be between 1 and 20,000")
         if type(self.output_width) is not int or self.output_width not in {0, 640, 1280, 1920}:
             raise ValueError("Output width must be 0, 640, 1280 or 1920")
@@ -57,6 +61,8 @@ class RunOptions:
             raise ValueError("use_reid and fashion_enabled must be Boolean")
         if self.execution_mode not in ("threaded", "sequential"):
             raise ValueError("execution_mode must be threaded or sequential")
+        if type(self.export_video) is not bool or self.video_format not in ("webm", "avi"):
+            raise ValueError("Choose a Boolean export option and WebM or AVI format")
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> "RunOptions":

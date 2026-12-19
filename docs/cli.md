@@ -1,0 +1,107 @@
+# Standalone video analysis
+
+The standalone CLI uses the same three-stage `VideoRunner` as the local dashboard.
+Run the commands below from the repository root with the documented local inference
+environment and authorized input/checkpoints. Follow [the development guide](development_guide.md)
+for the guarded PyTorch installation and [dashboard model setup](dashboard.md) for local weights.
+Replace `data/authorized-video.mp4` with your own input video path.
+
+## Commands
+
+```powershell
+# See all arguments.
+uv run --no-sync python -m scripts.analyze_video --help
+
+# Process the entire video without opening a window or exporting a video.
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --headless
+
+# Show the annotated frames in an OpenCV window.
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --live --device auto
+
+# Headless CUDA processing with annotated WebM export.
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --headless --device cuda --export
+
+# Live visualization and MJPG AVI export, limited to 300 frames.
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --live --export --format avi --max-frames 300
+
+# Explicit CPU and custom configuration, detector settings and output directory.
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --device cpu --config configs/pipeline.yaml --image-size 320 --confidence 0.2 --output outputs/cli
+
+# Explicit ByteTrack-only processing with clothing inference disabled.
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --no-reid --no-fashion
+```
+
+## Controls and statistics
+
+| Key/action | Effect |
+| --- | --- |
+| Space | Pause or resume at a frame boundary. |
+| Q or Esc | Request cancellation. |
+| Close the window | Request cancellation. |
+| Ctrl+C | Request cancellation in either mode. |
+
+The native OpenCV window remains on the calling thread, while the pipeline runs on
+its own job thread. Pause holds the current frame at the display boundary; the two
+bounded queues apply backpressure upstream. An inference operation already in progress
+finishes before its worker stops. Quit or close releases the waiting display callback
+and joins the pipeline workers. Video playback is at the rate frames are processed;
+the CLI does not impose source-rate playback or preserve source audio.
+
+Frames show bounding boxes, tracker IDs and anonymous session person IDs. Clothing
+masks are painted only on their matching source frame. The live display also shows
+processed frame progress, source FPS, actual processing FPS, and device. Headless runs
+show periodic progress in the console. The final report records decoded, detected,
+tracked, processed and abandoned frame counts, people/confirmation counts, the
+resolved device, options, processing elapsed time and FPS. Live `display_wait_seconds`
+measures time spent in the synchronized display callback, including pauses. The
+processing wall time and FPS include that waiting; source FPS is video metadata.
+Upstream inference can overlap display waiting, so subtracting the display wait from
+wall time would not establish isolated inference throughput.
+
+## Argument reference
+
+| Argument | Behavior |
+| --- | --- |
+| `video` | Required local input video path. |
+| `--live` / `--headless` | Live OpenCV display or console-only operation (default). |
+| `--export` / `--no-export` | Write or omit annotated video export (standalone default: omit). |
+| `--format webm\|avi` | Export format, WebM (VP8) by default or AVI (MJPG). |
+| `--output PATH` | Parent session directory, default `outputs/cli`. |
+| `--output-width 0\|640\|1280\|1920` | Maximum rendered width, default 1280; 0 preserves source size. |
+| `--max-frames N` | Optional limit from 1 to 20,000; omission processes the entire decodable input. |
+| `--device auto\|cpu\|cuda` | Override the configured device. Auto resolves to CUDA when available. |
+| `--config PATH` | Runtime YAML, default `configs/pipeline.yaml`. |
+| `--detector-weights PATH` | Local YOLO checkpoint, default `weights/yolov8n.pt`. |
+| `--reid-weights PATH` / `--reid-model NAME` | Local OSNet weights and model variant. |
+| `--fashion-model ID` / `--fashion-revision REV` | Override the default pinned local SegFormer model and revision; cached weights required. |
+| `--no-reid` / `--no-fashion` | Disable optional appearance association or clothing analysis. |
+| `--execution-mode threaded\|sequential` / `--queue-size N` | Override stage execution mode or bounded queue capacity. |
+| `--image-size N` / `--confidence FLOAT` | Override detector inference settings. |
+| `--confirmation-frames N` / `--buffer-ttl SEC` / `--min-sharpness FLOAT` | Override confirmation/buffer quality settings. |
+| `--reid-refresh-frames N` | Override appearance refresh frequency. |
+
+The remaining stage settings follow [the runtime configuration guide](dashboard.md#runtime-configuration).
+The default confirmation count is 15 distinct valid observations. Local model files
+are checked before inference begins; unavailable CUDA, decoding, codec or path errors
+are reported explicitly.
+
+## Outputs and exit status
+
+Each run creates a unique `session-<id>` directory under `--output` with its report,
+session records and masks, selected crop images when fashion confirms a person, and
+the results ZIP archive. The archive can contain the final sampled preview JPEG.
+`--export` additionally writes `annotated.webm` or `annotated.avi` at the source FPS.
+Without export, the report's `video` field is null and no annotated video file is created.
+The current image retention behavior matches the shared runner. Keep session directories
+private and outside Git. On cancellation after processing starts, partial results and
+an optional partial video are finalized. Exit codes are 0 for completion, 130 for
+cooperative cancellation, 2 for invalid arguments/configuration, and 1 for runtime failure.
+
+The existing sequential diagnostic command remains available and delegates to the same
+runner, preserving its 300-frame, original-resolution AVI export defaults, required
+checkpoint use, and `outputs/tracking-check-<id>` session naming. Its report now includes
+the richer shared session statistics and results archive.
+
+```powershell
+uv run --no-sync python -m scripts.check_tracking data/authorized-video.mp4 --detector-weights weights/yolov8n.pt --reid-weights weights/osnet_x1_0_msmt17.pth
+```

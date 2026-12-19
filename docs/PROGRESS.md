@@ -7,8 +7,8 @@
 | 0 - Audit and planning | Completed |
 | 1 - Windows preview reliability | Completed |
 | 2 - Pipeline performance and architecture | Completed |
-| 3 - Standalone CLI and visualization | Awaiting authorization |
-| 4 - Benchmarking and profiling | Pending |
+| 3 - Standalone CLI and visualization | Completed |
+| 4 - Benchmarking and profiling | Awaiting authorization |
 | 5 - Fashion analysis and structured results | Pending |
 | 6 - Dashboard redesign and optimization | Pending |
 | 7 - Testing and integration | Pending |
@@ -383,3 +383,109 @@ Await authorization before beginning.
 Phase 2 implementation commit: `b5cd7f709c715786e0497fd09ca4a70d7768c849`
 (`perf(pipeline): bound retained crops and harden ordered execution`). A subsequent
 progress-only commit records this reference. Both commits are local.
+
+## Phase 3 checkpoint - Standalone CLI and OpenCV visualization
+
+### Completed work
+
+- Added `scripts.analyze_video`, a standalone CLI that uses the shared `VideoRunner`
+  without starting the web server. The default processes the complete decodable input
+  in headless mode. The CLI accepts local weights, YAML configuration, device,
+  frame limit, queue size, detector/buffer/ReID settings, optional clothing/ReID
+  disablement, execution mode, and a session output directory.
+- Added optional annotated export to WebM (VP8) or AVI (MJPG). Headless execution
+  without `--export` still produces session metadata, mask/crop results and an archive
+  when applicable, with `video: null` and no annotated video file. Dashboard defaults
+  retain the existing WebM output and 1–20,000 frame limit.
+- Added a synchronous read-only annotated-frame sink to the shared runner and a
+  bounded `LiveDisplay` bridge. The native OpenCV window and events are owned by the
+  CLI calling thread; inference runs on a job thread with the existing pipeline stages.
+  Space toggles pause/resume, Q/Esc and window close request cancellation, and Ctrl+C
+  requests cancellation in either mode. A pending frame waits for acknowledgement, so
+  pausing applies bounded queue backpressure upstream. Exit joins the job and closes
+  the window. Headless runs never invoke the GUI.
+- The shared renderer now labels both anonymous person IDs and tracker IDs, retaining
+  the existing exact-source-frame clothing overlays. Live display adds a status header
+  for progress, processing FPS, source FPS, device and keyboard controls outside the
+  annotated image. Console progress and the final report expose measured processing
+  statistics, including display callback waiting time.
+- Migrated `scripts.check_tracking` to the shared CLI/runner in sequential mode with
+  its existing 300-frame, original-size AVI export defaults and compatible arguments.
+  Shared reports include `tracked_observations`, `confirmations` and `elapsed_seconds`
+  for the diagnostic, plus the richer runtime statistics and results archive.
+
+### Modified files
+
+- `scripts/analyze_video.py`, `scripts/check_tracking.py` - standalone CLI and legacy
+  diagnostic delegation.
+- `src/pipeline/live_display.py`, `src/pipeline/video_runner.py` - native display,
+  synchronous frame sink, optional video export, complete input support and statistics.
+- `src/pipeline/configuration.py`, `src/pipeline/dashboard.py` - validated export options,
+  preserved bounded dashboard limits and readiness matching the configured model paths.
+- `src/storage/renderer.py` - labels for both anonymous session person and tracker IDs.
+- `tests/integration/test_video_runner.py`, `tests/unit/test_live_display.py`,
+  `tests/unit/test_dashboard.py`, `tests/unit/storage/test_storage.py` - standalone,
+  rendering, display, export, invalid-input and compatibility regression tests.
+- `docs/cli.md`, `README.md`, `docs/dashboard.md`, `docs/tracking.md`, `docs/PROGRESS.md`
+  - exact CLI commands, argument reference, controls, outputs and checkpoint.
+
+### Technical decisions
+
+- Preserve the shared detector/tracker/fashion stages, passive schemas and ABC
+  signatures. Dashboard and CLI use the same runner. The existing diagnostic no longer
+  maintains a separate inference loop. Existing dashboard calls still export WebM.
+- Default standalone sessions use `outputs/cli/session-<id>`. Export is opt-in via
+  `--export`; `--format webm|avi` selects a session artifact. Local model paths and
+  optional cached fashion model/revision are explicit; no downloads were introduced.
+- The bounded display bridge keeps a single pending frame and pumps GUI events while
+  loading, processing or paused. Native calls are cooperatively cancellable after
+  they return. The display is paced by processing and GUI acknowledgement rather than
+  a source-rate playback timer. `processing_fps` measures processed frames per wall
+  processing time, including display/pause waiting. `display_wait_seconds` separately
+  records callback duration, which can overlap upstream worker activity.
+- Preview, masks, results and archived crop retention retain their existing shared-runner
+  behavior; broader retention controls remain Phase 5 work. Exported video uses source
+  FPS and omits source audio. No new dependencies were installed or required.
+
+### Validation commands and actual results
+
+| Check | Actual result |
+| --- | --- |
+| `uv run --no-sync python -m scripts.analyze_video --help` | Passed; verified standalone arguments. |
+| `uv run --no-sync python -m scripts.check_tracking --help` | Passed; verified compatibility arguments. |
+| `uv run --no-sync pytest -q -o addopts= tests/integration/test_video_runner.py tests/unit/test_live_display.py tests/unit/test_dashboard.py tests/unit/test_configuration.py tests/unit/storage/test_storage.py` | 65 passed in 7.76 seconds. Includes full-input headless run, AVI decode verification, legacy runner delegation, frame sink delivery, both IDs, pause/resume, Q/Esc/window-close, invalid inputs and dashboard limit regression. |
+| `uv run --no-sync pytest -q` | Final run: 517 passed, 2 skipped in 23.20 seconds in the Windows inference environment; 100% measured `src.core` coverage. |
+| Same targeted pytest command with `UV_PROJECT_ENVIRONMENT=.venv-ci` | 65 passed in 7.91 seconds in the existing lightweight environment. |
+| `uv run --no-sync ruff check .` | All checks passed. |
+| `uv run --no-sync ruff format --check .` | 93 files already formatted. |
+| Real CLI smoke: generated eight-frame 64×64 video, `--headless --device cpu --image-size 320 --no-reid --no-fashion` | Exit 0, eight frames, report and archive, no video output, zero display wait. |
+| Real CLI smoke: same source, `--headless --device cuda --image-size 320 --no-reid --no-fashion --export` | Exit 0, eight frames, archive and playable `annotated.webm`; verified actual OpenCV decode and frame count. |
+| Real Windows native OpenCV smoke: same source, `--live --device cpu --image-size 320 --no-reid --no-fashion` | Exit 0, native window displayed and closed on completion, eight frames, no video output, 0.22 seconds measured display wait. |
+| Final real native OpenCV/AVI smoke: same generated source, `--live --device auto --image-size 320 --export --format avi` with default models enabled | Exit 0, Auto resolved to CUDA, eight frames, real YOLO and OSNet initialization, playable eight-frame `annotated.avi`, archive, 0.24 seconds measured display wait. |
+| `git diff --check` | Passed. |
+
+Real smoke commands used the existing local weights and temporary generated footage,
+with session artifacts removed by the temporary-directory context. The existing VP8
+codec-tag fallback and optional torchreid Cython extension warning occurred without
+failing export. All real runs had zero resolved or confirmed people, so real person tracking and
+SegFormer predictions were not exercised. The keyboard controls were verified by
+deterministic simulated GUI events; the actual Windows window was verified through
+normal completion. The usual two opt-in pretrained tests remain skipped. No throughput
+comparison or accuracy claim is made from the short synthetic smoke runs.
+
+### Remaining issues
+
+- Comparable sequential/threaded performance benchmarking, latency percentiles,
+  resource metrics and queue instrumentation remain Phase 4 work.
+- Full pretrained person-video tracking/clothing accuracy, periodic clothing refresh,
+  expanded exports, retention, and broader dashboard redesign remain scheduled.
+- The live window presents processing-rate frames; source-rate playback controls are
+  outside the current CLI behavior. Native inference must return for cooperative exit.
+
+### Next phase
+
+Phase 4 - benchmarking and profiling of the shared runner. Await authorization.
+
+### Commit reference
+
+The Phase 3 implementation commit hash will be recorded after the local commit is created.
