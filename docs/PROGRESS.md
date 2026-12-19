@@ -488,4 +488,6 @@ Phase 4 - benchmarking and profiling of the shared runner. Await authorization.
 
 ### Commit reference
 
-The Phase 3 implementation commit hash will be recorded after the local commit is created.
+Phase 3 implementation commit: `d393a8e0bedc2b26d50d465642cd9e3004cfe45e`
+(`feat(cli): add standalone video analysis and live display`). A subsequent progress-only
+commit records this reference. Both commits are local.
