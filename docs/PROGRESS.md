@@ -142,5 +142,8 @@ cleanup and repeated runs. Await the project leader's instruction before impleme
 
 ### Commit reference
 
-Base commit: `29a9ed2` (develop). The Phase 0 documentation commit hash will be recorded
-after the local commit is created.
+Base commit: `29a9ed2` (develop).
+
+Phase 0 documentation commit: `4b7c68647ad06fd8e68794f1712bc51ac986f6e8`
+(`docs: audit human analytics and plan phased upgrade`). A subsequent progress-only
+commit records this reference. Both commits are local.
