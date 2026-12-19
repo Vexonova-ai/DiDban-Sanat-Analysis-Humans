@@ -5,8 +5,8 @@
 | Phase | Status |
 | --- | --- |
 | 0 - Audit and planning | Completed |
-| 1 - Windows preview reliability | Awaiting authorization |
-| 2 - Pipeline performance and architecture | Pending |
+| 1 - Windows preview reliability | Completed |
+| 2 - Pipeline performance and architecture | Awaiting authorization |
 | 3 - Standalone CLI and visualization | Pending |
 | 4 - Benchmarking and profiling | Pending |
 | 5 - Fashion analysis and structured results | Pending |
@@ -147,3 +147,95 @@ Base commit: `29a9ed2` (develop).
 Phase 0 documentation commit: `4b7c68647ad06fd8e68794f1712bc51ac986f6e8`
 (`docs: audit human analytics and plan phased upgrade`). A subsequent progress-only
 commit records this reference. Both commits are local.
+
+## Phase 1 checkpoint - Windows preview reliability
+
+### Completed work
+
+- Confirmed the root cause of the reported WinError 5 using a synthetic file in a
+  temporary Windows directory. A reader thread held `preview.jpg` open in binary
+  mode while the producer attempted `Path.replace()` from `preview-next.jpg`.
+  The replacement raised `PermissionError` with `winerror=5` and succeeded after
+  the reader closed. This matches the former runner/HTTP file-serving interaction.
+- Replaced the per-update JPEG disk write and rename with `PreviewStore`, an
+  in-memory, latest-only, immutable JPEG snapshot for the current video session.
+  Encoding occurs outside the store lock. HTTP sends use a detached snapshot and
+  never keep the store or job lock held during socket I/O.
+- Preserved the authenticated `/artifacts/<job-id>/preview.jpg` route, including
+  byte ranges. Content length is derived from the exact immutable JPEG and the
+  `X-Preview-Frame` response header identifies its source frame. Status now exposes
+  `preview_frame`; the browser updates the image URL only when that frame changes.
+- Preview encoding failure now keeps any prior successful snapshot and reports a
+  visible warning while analysis continues. Successful subsequent encoding clears
+  the warning. No-preview requests return 404 until an image has been published.
+- Verified upload, actual threaded video processing with injected test-only inference,
+  concurrent HTTP preview requests, cancellation, archive integrity, interrupted
+  upload cleanup, and failure recovery. The normal artifact export and session
+  controls continue to work.
+
+### Modified files
+
+- `src/pipeline/preview.py` - bounded JPEG encoding and immutable snapshot storage.
+- `src/pipeline/video_runner.py` - preview-store integration, encoding warnings,
+  source-frame metadata and final archive snapshot.
+- `src/pipeline/dashboard.py` - job-scoped preview lifecycle and HTTP byte serving.
+- `src/pipeline/dashboard.html` - preview-frame-based requests and encoding warning.
+- `tests/unit/test_preview.py` - snapshot, size bound and failed encoding tests.
+- `tests/unit/test_dashboard.py` - interrupted upload and failure/eviction tests.
+- `tests/integration/test_video_runner.py` - actual runner/HTTP concurrency,
+  cancellation, export and encode-failure regression tests.
+- `tests/fixtures/dashboard_http.py` - shared test-only HTTP helpers.
+- `docs/dashboard.md` - live preview lifecycle, limits, and archive behavior.
+- `docs/PROGRESS.md` - Phase 1 checkpoint.
+
+### Technical decisions
+
+- The store retains one JPEG, limited to 960 pixels on either side and 2 MiB of
+  encoded bytes, at JPEG quality 85. HTTP requests keep their own immutable reference
+  for the response lifetime, with a five-second socket send timeout for preview serving.
+- The current session retains its latest preview through completion, cancellation
+  or failure. Starting another job replaces the store; previous preview URLs return
+  404 and previous job statuses cease advertising live previews. Server exit frees it.
+  The existing per-session result files and archives retain their separate lifecycles.
+- Preserve the archive's `preview.jpg` entry when encoding succeeds at least once.
+  Write the latest snapshot directly into the ZIP at finalization and record its
+  zero-based source frame in `report.json`. The standalone live preview JPEG is
+  no longer needed. Preview publication retains the existing first-frame,
+  every-fifth-frame and confirmation cadence.
+- The optional `preview_store` keyword on `VideoRunner.run` preserves existing direct
+  calls. Shared core schemas and ABC signatures, model settings, worker stages and
+  dependencies were preserved. No additional dependencies or privileges were required.
+
+### Validation commands and actual results
+
+| Check | Actual result |
+| --- | --- |
+| Windows temporary-file reproduction using Python 3.12 and a reader thread | `PermissionError`, `winerror=5` while the destination was open; replacement succeeded once the reader closed. |
+| `uv run --no-sync pytest -q -o addopts= tests/unit/test_preview.py tests/unit/test_dashboard.py tests/integration/test_video_runner.py` | 28 passed in 6.76 seconds (targeted development validation). |
+| `uv run --no-sync pytest -q` | 470 passed, 2 skipped in 10.33 seconds; 100% measured `src.core` coverage. Exit 0. |
+| `uv run --no-sync ruff check .` | All checks passed. |
+| `uv run --no-sync ruff format --check .` | 88 files already formatted. |
+| `node --check` on the extracted inline script in `dashboard.html` | Passed (one script, Node 24.22.3). |
+| Concurrent real HTTP request and threaded synthetic video regression | A held first-frame response did not block processing; all 25 frames, archive and video completed. The held reader returned its own unchanged JPEG, a new request received source frame 24, and ranges/authorization worked. A second job started with an empty store and cancelled successfully. |
+| `git diff --check` | Passed. |
+
+The full suite ran in the existing Windows inference environment. The two skips are
+the same opt-in pretrained tests as Phase 0. The video regression used a generated
+test clip and injected inference, with real OpenCV decoding/encoding and real HTTP
+requests. A live browser, real person footage and pretrained accuracy were not exercised
+in this phase. No packages or checkpoints were installed or downloaded.
+
+### Remaining issues
+
+- Pretrained end-to-end video and visual browser validation remain planned for later
+  phases. No performance gain or model accuracy claim is made from the preview change.
+- Existing pipeline configuration, profiling, queue telemetry, CLI, result aggregates
+  and broader image/artifact retention policy remain in their scheduled phases.
+
+### Next phase
+
+Phase 2 - pipeline performance and architecture. Await authorization before beginning.
+
+### Commit reference
+
+The Phase 1 implementation commit hash will be recorded after the local commit is created.

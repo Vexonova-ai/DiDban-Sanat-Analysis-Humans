@@ -81,11 +81,26 @@ All weights remain outside Git.
 ## Local artifacts and access
 
 Uploads are stored under `outputs/dashboard/uploads`. Each run receives an independent
-directory under `outputs/dashboard` containing annotated.webm, report.json, preview
-images, selected clothing crop overlays, masks, JSONL records and results.zip.
+directory under `outputs/dashboard` containing annotated.webm, report.json, selected
+clothing crop overlays, masks, JSONL records and results.zip.
 The archive excludes the original uploaded video. These are local private artifacts,
 ignored by Git. They are retained until you remove them; stop analysis before cleaning
 up a run or its upload. Model embeddings are never written to disk.
+
+Live preview uses a latest-only JPEG held in memory (at most 960 pixels on either side
+and 2 MiB of encoded data). The dashboard serves it through the existing authenticated
+`preview.jpg` artifact URL. Status includes `preview_frame`, the zero-based source frame
+of the last successful preview. The browser requests a new image only when that frame
+changes. A slow HTTP reader retains its immutable image while processing continues.
+If encoding fails, progress displays a warning and the previous preview remains available.
+
+The preview remains available after completion, cancellation or failure until a new job
+starts or the service exits. Earlier jobs have their own results and exports; their live
+preview URLs return 404 after eviction. For completed runs and runs cancelled after
+processing frames, the archive includes the last successfully encoded preview, if any,
+as `preview.jpg`. The report records its source frame. No standalone JPEG is written
+for live preview publication. This avoids the Windows sharing violation that previously
+occurred when replacing an open `preview.jpg` during an HTTP response.
 
 The HTTP server binds only to 127.0.0.1, checks the Host and Origin, uses a same-site
 session cookie, limits uploads, and serves only approved artifact names. It is a

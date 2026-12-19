@@ -13,6 +13,7 @@ from threading import Event, Lock, Thread
 from urllib.parse import urlparse
 from uuid import uuid4
 
+from src.pipeline.preview import PreviewFrame, PreviewStore
 from src.pipeline.video_runner import FASHION_MODEL, FASHION_REVISION, ModelPaths, RunOptions
 
 MAX_UPLOAD = 512 * 1024 * 1024
@@ -72,6 +73,8 @@ class JobManager:
         self.jobs: dict[str, dict] = {}
         self.cancel = Event()
         self.thread: Thread | None = None
+        self._preview_job: str | None = None
+        self._preview_store = PreviewStore()
 
     def register(self, path: Path) -> str:
         """Register only uploads created by this server."""
@@ -99,17 +102,24 @@ class JobManager:
                 "processing_fps": 0,
             }
             self.cancel = Event()
-            self.thread = Thread(target=self._run, args=(key, self.uploads[upload], options))
+            self._preview_job = key
+            self._preview_store = PreviewStore()
+            self.thread = Thread(
+                target=self._run,
+                args=(key, self.uploads[upload], options, self._preview_store),
+            )
             self.thread.start()
             return key
 
-    def _run(self, key: str, video: Path, options: RunOptions) -> None:
+    def _run(self, key: str, video: Path, options: RunOptions, preview_store: PreviewStore) -> None:
         def emit(values: dict) -> None:
             with self.lock:
                 self.jobs[key].update(copy.deepcopy(values))
 
         try:
-            result = self.runner.run(video, self.root / key, options, emit, self.cancel)
+            result = self.runner.run(
+                video, self.root / key, options, emit, self.cancel, preview_store=preview_store
+            )
             emit(result)
         except Exception as error:
             emit({"state": "failed", "phase": "Analysis failed", "error": str(error)})
@@ -119,7 +129,20 @@ class JobManager:
         with self.lock:
             if key not in self.jobs:
                 raise KeyError(key)
-            return copy.deepcopy(self.jobs[key])
+            status = copy.deepcopy(self.jobs[key])
+            if key == self._preview_job:
+                latest = self._preview_store.snapshot()
+                if latest is not None:
+                    status.update(preview="preview.jpg", preview_frame=latest.frame_id)
+            return status
+
+    def preview(self, key: str) -> PreviewFrame:
+        """Return the active job's latest image, including after it has stopped."""
+        with self.lock:
+            latest = self._preview_store.snapshot() if key == self._preview_job else None
+        if latest is None:
+            raise KeyError(key)
+        return latest
 
     def stop(self, key: str) -> None:
         """Request cancellation at the next inference boundary."""
@@ -208,30 +231,56 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 path,
             ):
                 _, _, key, name = path.split("/")
-                self.server.manager.snapshot(key)
-                self._file(self.server.manager.root / key / name)
+                if name == "preview.jpg":
+                    self._preview_response(self.server.manager.preview(key))
+                else:
+                    self.server.manager.snapshot(key)
+                    self._file(self.server.manager.root / key / name)
             else:
                 self._json({"error": "Not found"}, 404)
         except (KeyError, FileNotFoundError):
             self._json({"error": "Not found"}, 404)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
             pass
 
-    def _file(self, path: Path) -> None:
-        size = path.stat().st_size
+    def _range(self, size: int) -> tuple[int, int, int] | None:
         start, end, code = 0, size - 1, 200
         requested = self.headers.get("Range")
         if requested:
             match = re.fullmatch(r"bytes=(\d+)-(\d*)", requested)
             if not match:
                 self._json({"error": "Unsupported range"}, 416)
-                return
+                return None
             start = int(match[1])
             end = min(int(match[2]) if match[2] else end, end)
             if start > end:
                 self._json({"error": "Range outside file"}, 416)
-                return
+                return None
             code = 206
+        return start, end, code
+
+    def _preview_response(self, preview: PreviewFrame) -> None:
+        # A slow client holds only its immutable snapshot, never a publisher lock.
+        self.connection.settimeout(5)
+        size = len(preview.jpeg)
+        byte_range = self._range(size)
+        if byte_range is None:
+            return
+        start, end, code = byte_range
+        self._headers(code, "image/jpeg", end - start + 1)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("X-Preview-Frame", str(preview.frame_id))
+        if code == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        self.wfile.write(memoryview(preview.jpeg)[start : end + 1])
+
+    def _file(self, path: Path) -> None:
+        size = path.stat().st_size
+        byte_range = self._range(size)
+        if byte_range is None:
+            return
+        start, end, code = byte_range
         with path.open("rb") as stream:
             self._headers(
                 code,

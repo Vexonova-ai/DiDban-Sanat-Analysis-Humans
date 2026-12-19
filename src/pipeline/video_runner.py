@@ -13,6 +13,7 @@ from zlib import crc32
 import numpy as np
 
 from src.core.schemas import ConfirmedPerson, DetectionPacket, FrameData, TrackedPerson
+from src.pipeline.preview import PreviewStore
 from src.pipeline.workers import staged_frames
 
 FASHION_REVISION = "584abc1e1d260e23c0fc627c5217a09b2b461046"
@@ -60,6 +61,8 @@ class VideoRunner:
         options: RunOptions,
         emit: Callable[[dict], None],
         cancel: Event,
+        *,
+        preview_store: PreviewStore | None = None,
     ) -> dict:
         """Process ordered frames; emit snapshots and always release native resources."""
         import cv2
@@ -80,6 +83,8 @@ class VideoRunner:
         from src.tracking.stage import TrackingStage
 
         root.mkdir(parents=True, exist_ok=True)
+        if preview_store is None:
+            preview_store = PreviewStore()
         probe = cv2.VideoCapture(str(video))
         try:
             fps, count = probe.get(cv2.CAP_PROP_FPS), probe.get(cv2.CAP_PROP_FRAME_COUNT)
@@ -124,6 +129,7 @@ class VideoRunner:
         writer = None
         seen, results = set(), []
         frames, started = 0, perf_counter()
+        preview_warning = None
         timings = {"detection": 0.0, "tracking": 0.0, "fashion_storage_render": 0.0}
 
         def detect_frames() -> Iterator[DetectionPacket]:
@@ -207,12 +213,12 @@ class VideoRunner:
                     timings["fashion_storage_render"] += perf_counter() - step
                     frames += 1
                     if frames == 1 or frames % 5 == 0 or confirmed:
-                        preview = root / "preview-next.jpg"
-                        scale = min(1.0, 960 / image.shape[1])
-                        preview_image = cv2.resize(image, None, fx=scale, fy=scale)
-                        if not cv2.imwrite(str(preview), preview_image):
-                            raise OSError("Cannot save the live preview")
-                        preview.replace(root / "preview.jpg")
+                        if preview_store.publish(frame.frame_id, image):
+                            preview_warning = None
+                        else:
+                            preview_warning = (
+                                "Live preview encoding failed; analysis is continuing."
+                            )
                         elapsed = perf_counter() - started
                         emit(
                             {
@@ -222,7 +228,7 @@ class VideoRunner:
                                 "results": list(results),
                                 "elapsed": elapsed,
                                 "processing_fps": frames / elapsed,
-                                "preview": "preview.jpg",
+                                "preview_warning": preview_warning,
                             }
                         )
             if frames == 0 and not cancel.is_set():
@@ -232,6 +238,7 @@ class VideoRunner:
                 writer.release()
             tracking.reset()
         elapsed = perf_counter() - started
+        latest = preview_store.snapshot()
         report = {
             "state": "cancelled" if cancel.is_set() else "completed",
             "execution": "Three stages: detection, tracking, fashion/storage",
@@ -247,12 +254,16 @@ class VideoRunner:
             "elapsed": elapsed,
             "processing_fps": frames / elapsed if elapsed else 0,
             "video": "annotated.webm" if frames else None,
+            "preview_frame": latest.frame_id if latest is not None else None,
+            "preview_warning": preview_warning,
             "limitations": "Anonymous IDs and heuristic colors; accuracy needs labeled video.",
         }
         (root / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         with ZipFile(root / "results.zip", "w", ZIP_DEFLATED) as archive:
             for path in root.rglob("*"):
-                if path.is_file() and path.name not in {"results.zip", "preview-next.jpg"}:
+                if path.is_file() and path.name != "results.zip":
                     archive.write(path, path.relative_to(root))
+            if latest is not None:
+                archive.writestr("preview.jpg", latest.jpeg)
         report["download"] = "results.zip"
         return report

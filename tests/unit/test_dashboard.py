@@ -2,19 +2,21 @@
 
 import http.client
 import json
+import socket
 from pathlib import Path
-from threading import Thread
 
+import numpy as np
 import pytest
 
-from src.pipeline.dashboard import MAX_UPLOAD, DashboardServer, JobManager
+from src.pipeline.dashboard import MAX_UPLOAD, JobManager
 from src.pipeline.video_runner import RunOptions
+from tests.fixtures.dashboard_http import credentials, request, serve_dashboard
 
 
 class ControlledRunner:
     """Block until cancellation so concurrent requests can be tested reliably."""
 
-    def run(self, video, root, options, emit, cancel):
+    def run(self, video, root, options, emit, cancel, *, preview_store=None):
         root.mkdir()
         (root / "annotated.webm").write_bytes(b"0123456789")
         emit({"frames": 5})
@@ -25,35 +27,8 @@ class ControlledRunner:
 @pytest.fixture
 def service(tmp_path):
     manager = JobManager(tmp_path, ControlledRunner())
-    server = DashboardServer(0, manager, [{"name": "test", "ready": True}])
-    thread = Thread(target=server.serve_forever)
-    thread.start()
-    yield server
-    manager.cancel.set()
-    if manager.thread:
-        manager.thread.join(10)
-    server.shutdown()
-    server.server_close()
-    thread.join()
-
-
-def request(server, method, path, body=None, headers=None):
-    connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
-    connection.request(method, path, body=body, headers=headers or {})
-    response = connection.getresponse()
-    result = response.status, dict(response.getheaders()), response.read()
-    connection.close()
-    return result
-
-
-def credentials(server):
-    code, headers, body = request(server, "GET", "/")
-    assert code == 200 and b"Vision Lab" in body
-    return {
-        "Cookie": headers["Set-Cookie"].split(";")[0],
-        "Origin": server.origin,
-        "X-Requested-With": "DiDban",
-    }
+    with serve_dashboard(manager) as server:
+        yield server
 
 
 def test_upload_run_cancel_and_range_download(service):
@@ -94,20 +69,52 @@ def test_oversized_upload_and_invalid_settings(service):
         assert request(service, "POST", "/api/jobs", json.dumps(settings), headers)[0] == 400
 
 
+def test_interrupted_upload_is_removed(service):
+    headers = credentials(service)
+    connection = http.client.HTTPConnection("127.0.0.1", service.server_port, timeout=5)
+    try:
+        connection.request(
+            "POST", "/api/uploads", b"partial", dict(headers, **{"Content-Length": "100"})
+        )
+        connection.sock.shutdown(socket.SHUT_WR)
+        response = connection.getresponse()
+        assert response.status == 400
+        assert "interrupted" in json.loads(response.read())["error"]
+    finally:
+        connection.close()
+    assert not list((service.manager.root / "uploads").iterdir())
+    assert not service.manager.uploads
+
+
 def test_worker_failure_is_reported_and_next_run_can_start(tmp_path):
     class BrokenRunner:
-        def run(self, *args):
+        def __init__(self):
+            self.runs = 0
+
+        def run(self, *args, preview_store):
+            assert preview_store.snapshot() is None
+            self.runs += 1
+            if self.runs == 1:
+                assert preview_store.publish(0, np.zeros((32, 32, 3), dtype=np.uint8))
             raise RuntimeError("Cannot decode video")
 
     manager = JobManager(tmp_path, BrokenRunner())
     upload = manager.register(Path("synthetic.video"))
+    keys = []
     for _ in range(2):
         key = manager.start(upload, RunOptions())
+        keys.append(key)
         manager.thread.join(5)
         state = manager.snapshot(key)
         assert state["state"] == "failed" and "decode" in state["error"]
         state["results"].append("cannot mutate the manager")
         assert not manager.snapshot(key)["results"]
+        if len(keys) == 1:
+            assert manager.preview(key).frame_id == 0
+    for key in keys:
+        assert "preview" not in manager.snapshot(key)
+        with pytest.raises(KeyError):
+            manager.preview(key)
 
 
 @pytest.mark.parametrize("value", [0, -1, 20001, True, 1.5])
