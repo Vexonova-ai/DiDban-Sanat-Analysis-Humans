@@ -380,4 +380,6 @@ Await authorization before beginning.
 
 ### Commit reference
 
-The Phase 2 implementation commit hash will be recorded after the local commit is created.
+Phase 2 implementation commit: `b5cd7f709c715786e0497fd09ca4a70d7768c849`
+(`perf(pipeline): bound retained crops and harden ordered execution`). A subsequent
+progress-only commit records this reference. Both commits are local.
