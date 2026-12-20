@@ -31,4 +31,7 @@ storage:
   save_overlays: true
   save_preview: true
   save_video: true
+  video_format: webm
+  video_encoder: auto
+  ffmpeg_path: null
   retain_uploads: true

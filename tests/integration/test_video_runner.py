@@ -12,6 +12,7 @@ import pytest
 from scripts.analyze_video import main as analyze_main
 from scripts.benchmark import main as benchmark_main
 from scripts.check_tracking import main as tracking_main
+from src.core.exceptions import StorageError
 from src.core.schemas import Detection, FashionResult
 from src.fashion.attribute_extractor import AttributeExtractor
 from src.pipeline.benchmark import BenchmarkOptions, BenchmarkRunner
@@ -77,6 +78,8 @@ def test_full_run_creates_playable_video_report_and_archive(tmp_path, input_vide
     assert report["decoded_frames"] == report["detected_frames"] == report["tracked_frames"] == 25
     assert report["abandoned_frames"] == report["skipped_frames"] == 0
     assert report["people"] == 1 and len(report["results"]) == 1
+    assert report["encoding"]["verified_frames"] == report["frames"]
+    assert report["encoding"]["submitted_frames"] == report["frames"]
     source_frame = report["results"][0]["frame_id"]
     assert source_frame < 18  # selected provenance is not the confirmation frame
     record = json.loads((output / "records/results.jsonl").read_text())
@@ -108,7 +111,12 @@ def test_full_run_creates_playable_video_report_and_archive(tmp_path, input_vide
     assert document["persons"][0]["confirmation"]["frame_id"] == source_frame
 
 
-def test_metadata_only_cli_retains_no_image_artifacts(tmp_path, input_video):
+def test_metadata_only_cli_retains_no_image_artifacts(tmp_path, input_video, monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("A metadata-only headless run must not initialize a video or preview encoder")
+
+    monkeypatch.setattr("src.storage.video_encoder.VideoEncoder", forbidden)
+    monkeypatch.setattr(PreviewStore, "publish", forbidden)
     output = tmp_path / "metadata"
     assert (
         analyze_main(
@@ -131,10 +139,11 @@ def test_metadata_only_cli_retains_no_image_artifacts(tmp_path, input_video):
     report = json.loads((session / "report.json").read_text())
     (result,) = report["results"]
     assert report["video"] is None and not report["preview_saved"]
+    assert report["encoding"] is None and report["preview_frame"] is None
     assert result["image"] is result["source_image"] is None and result["paths"] == {}
     assert result["categories"][0]["mask_path"] is None
     assert report["aggregates"]["analyzed_people"] == 1
-    image_suffixes = {".jpg", ".png", ".webm", ".avi"}
+    image_suffixes = {".jpg", ".png", ".webm", ".avi", ".mp4"}
     assert not any(path.suffix in image_suffixes for path in session.rglob("*"))
     with ZipFile(session / "results.zip") as archive:
         assert not any(name.endswith(tuple(image_suffixes)) for name in archive.namelist())
@@ -483,11 +492,42 @@ def test_cancel_releases_writer_and_produces_partial_report(tmp_path, input_vide
     assert json.loads((output / "persons.json").read_text())["state"] == "cancelled"
     assert profiler.report()["latency_seconds"]["count"] == 5
     assert profiler.report()["frame_counts"]["abandoned"] == report["abandoned_frames"]
+    assert report["encoding"]["verified_frames"] == report["frames"] == 5
+    assert report["encoding"]["submitted_frames"] == 5
     with ZipFile(output / "results.zip") as archive:
         assert archive.read("preview.jpg") == previews.snapshot().jpeg
     assert previews.snapshot().frame_id == 4
     assert report["preview_frame"] == 4
     assert not (output / "preview.jpg").exists()
+
+
+def test_encode_failure_is_reported_and_partial_video_is_removed(
+    tmp_path, input_video, monkeypatch
+):
+    from src.storage.video_encoder import VideoEncoder
+
+    original_write = VideoEncoder.write
+
+    def fail_second_frame(self, image):
+        if self.frames == 1:
+            raise StorageError("Encoder failed after one frame")
+        original_write(self, image)
+
+    monkeypatch.setattr(VideoEncoder, "write", fail_second_frame)
+    output = tmp_path / "failed-encoding"
+    profiler = RunProfiler()
+    with pytest.raises(StorageError, match="Encoder failed after one frame"):
+        VideoRunner(ModelPaths(input_video, input_video)).run(
+            input_video,
+            output,
+            RunOptions(device="cpu", video_format="avi"),
+            lambda _: None,
+            Event(),
+            profiler=profiler,
+        )
+    assert profiler.report()["failure_stage"] == "encode"
+    assert not list(output.glob("*.avi"))
+    assert json.loads((output / "persons.json").read_text())["state"] == "failed"
 
 
 def test_preview_encoding_failure_does_not_abort_analysis(tmp_path, input_video, monkeypatch):

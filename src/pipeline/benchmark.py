@@ -31,6 +31,7 @@ REPORT_FIELDS = (
     "total",
     "input_fps",
     "output_playback_fps",
+    "encoding",
     "displayed_frames",
     "display_fps",
     "display_wait_seconds",

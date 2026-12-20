@@ -379,7 +379,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     )
                 )
             elif re.fullmatch(
-                r"/artifacts/[a-f0-9]{32}/(preview\.jpg|annotated\.(webm|avi)|report\.json|results\.zip|persons\.json|persons\.csv|categories\.csv|aggregates\.csv|person-\d+(-source)?\.jpg)",
+                r"/artifacts/[a-f0-9]{32}/(preview\.jpg|annotated\.(webm|avi|mp4)|report\.json|results\.zip|persons\.json|persons\.csv|categories\.csv|aggregates\.csv|person-\d+(-source)?\.jpg)",
                 path,
             ):
                 _, _, key, name = path.split("/")
@@ -392,6 +392,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         in {
                             "annotated.webm",
                             "annotated.avi",
+                            "annotated.mp4",
                             "persons.json",
                             "persons.csv",
                             "categories.csv",

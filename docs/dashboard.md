@@ -23,7 +23,7 @@ Use `--port 8766` if the default port is occupied; open the newly printed URL.
 3. Start with 300 frames and Auto compute. Auto selects CUDA when available.
 4. Select Run analysis. Inspect live progress, anonymous session IDs and confirmations.
 5. Compare Original and Analysis. The latest annotated preview is available during
-   processing, and retained WebM output supports playback when processing completes.
+   processing, and retained WebM or compatible H.264 MP4 output supports playback when processing completes.
    Review anonymous confirmation cards, garment prevalence and dominant color counts.
 6. Open Export and image retention to control whether video, crops, overlays, masks,
    final preview and source upload are retained. The session export panel provides
@@ -107,6 +107,8 @@ for a run. Other stage settings come from the loaded configuration.
 | `pipeline.queue_size` | `8` | Maximum packets per FIFO in threaded mode. |
 | `pipeline.execution_mode` | `threaded` | Three overlapping stages or the same stages executed sequentially for comparison and diagnosis. |
 | `storage.save_masks`, `save_crops`, `save_overlays`, `save_preview`, `save_video` | `true` | Independent retention switches for images and annotated video. |
+| `storage.video_format` / `storage.video_encoder` | `webm` / `auto` | Annotated video container and encoder preference. Set MP4 for runtime NVENC selection when supported. |
+| `storage.ffmpeg_path` | `null` | Optional standalone FFmpeg executable path, discovered on PATH by default. |
 | `storage.retain_uploads` | `true` | Keep server-generated uploaded videos for repeated runs; false discards them after each job and on orderly shutdown. |
 
 The local model filenames and OSNet architecture remain selectable using the existing

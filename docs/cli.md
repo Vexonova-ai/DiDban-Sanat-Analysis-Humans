@@ -21,6 +21,9 @@ uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --liv
 # Headless CUDA processing with annotated WebM export.
 uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --headless --device cuda --export
 
+# Use the optional standalone FFmpeg executable discovered on PATH.
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --headless --device cuda --export --format mp4 --encoder auto
+
 # Live visualization and MJPG AVI export, limited to 300 frames.
 uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --live --export --format avi --max-frames 300
 
@@ -72,7 +75,9 @@ sequential/threaded comparisons, use [the benchmark command](benchmark.md).
 | `video` | Required local input video path. |
 | `--live` / `--headless` | Live OpenCV display or console-only operation (default). |
 | `--export` / `--no-export` | Write or omit annotated video export (standalone default: omit). |
-| `--format webm\|avi` | Export format, WebM (VP8) by default or AVI (MJPG). |
+| `--format webm\|avi\|mp4` | Export format, configured WebM (VP8) by default, AVI (MJPG), or MP4 (H.264). |
+| `--encoder auto\|software\|nvenc\|opencv` | Encoder preference, configured auto by default. Explicit NVENC requires a successful runtime probe and MP4 output. |
+| `--ffmpeg-path PATH` | Optional path to a standalone FFmpeg executable, discovered on PATH when unset. |
 | `--output PATH` | Parent session directory, default `outputs/cli`. |
 | `--output-width 0\|640\|1280\|1920` | Maximum rendered width, default 1280; 0 preserves source size. |
 | `--max-frames N` | Optional limit from 1 to 20,000; omission processes the entire decodable input. |
@@ -103,7 +108,12 @@ Each run creates a unique `session-<id>` directory under `--output` with its rep
 `persons.json`, `persons.csv`, `categories.csv`, `aggregates.csv`, session JSONL records,
 optional masks/crops/overlays, and the results ZIP archive. The archive can contain the
 final sampled preview JPEG.
-`--export` additionally writes `annotated.webm` or `annotated.avi` at the source FPS.
+`--export` additionally writes `annotated.webm`, `annotated.avi` or `annotated.mp4` at the source FPS.
+The writer selects a format-compatible backend, verifies the completed file and records
+the selected encoder, submission time, finalization time, playback verification and
+fallback diagnostics. A cancelled run finalizes its completed frame prefix. If the
+encoder fails mid-run or the decoded frame count is incorrect, the incomplete video
+is discarded and the run reports failure. See [encoder selection and measurements](PERFORMANCE_OPTIMIZATION.md).
 Without export, the report's `video` field is null and no annotated video file is created.
 Use `--metadata-only` to disable retained images and video, or individual flags above
 to select image retention. CLI `--export` / `--no-export` controls video export independently

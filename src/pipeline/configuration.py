@@ -33,6 +33,8 @@ class RunOptions:
     save_overlays: bool = True
     save_preview: bool = True
     retain_uploads: bool = True
+    video_encoder: str = "auto"
+    ffmpeg_path: str | None = None
 
     def __post_init__(self) -> None:
         if self.max_frames is not None and (
@@ -66,8 +68,16 @@ class RunOptions:
             raise ValueError("use_reid and fashion_enabled must be Boolean")
         if self.execution_mode not in ("threaded", "sequential"):
             raise ValueError("execution_mode must be threaded or sequential")
-        if type(self.export_video) is not bool or self.video_format not in ("webm", "avi"):
-            raise ValueError("Choose a Boolean export option and WebM or AVI format")
+        if type(self.export_video) is not bool or self.video_format not in ("webm", "avi", "mp4"):
+            raise ValueError("Choose a Boolean export option and WebM, AVI or MP4 format")
+        if self.video_encoder not in ("auto", "software", "nvenc", "opencv"):
+            raise ValueError("Choose auto, software, nvenc or opencv video encoding")
+        if self.export_video and self.video_encoder == "nvenc" and self.video_format != "mp4":
+            raise ValueError("NVENC H.264 requires MP4 output")
+        if self.ffmpeg_path is not None and (
+            not isinstance(self.ffmpeg_path, str) or not self.ffmpeg_path.strip()
+        ):
+            raise ValueError("ffmpeg_path must be a nonempty executable path or null")
         for name in ("save_masks", "save_crops", "save_overlays", "save_preview", "retain_uploads"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be Boolean")
@@ -117,6 +127,9 @@ class RunOptions:
             fashion_enabled=fashion.get("enabled", defaults.fashion_enabled),
             execution_mode=pipeline.get("execution_mode", defaults.execution_mode),
             export_video=storage.get("save_video", defaults.export_video),
+            video_format=storage.get("video_format", defaults.video_format),
+            video_encoder=storage.get("video_encoder", defaults.video_encoder),
+            ffmpeg_path=storage.get("ffmpeg_path", defaults.ffmpeg_path),
             save_masks=storage.get("save_masks", defaults.save_masks),
             save_crops=storage.get("save_crops", defaults.save_crops),
             save_overlays=storage.get("save_overlays", defaults.save_overlays),

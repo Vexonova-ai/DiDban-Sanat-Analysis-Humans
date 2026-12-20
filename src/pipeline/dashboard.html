@@ -148,6 +148,7 @@ let uploadRequest = null, previewPending = false, cancelPending = false;
 let aggregateKey = '', exportKey = '', gpuKey = '', maxUpload = 512, reconnecting = false;
 const message = text => { put('alert', text); show('alert', !!text); };
 const artifact = name => '/artifacts/' + job + '/' + encodeURIComponent(name);
+const inlineVideo = name => /\.(webm|mp4)$/.test(name || '');
 function progress(value, text) {
   $('progressFill').style.width = (value ?? 0) + '%';
   put('progressText', text);
@@ -175,7 +176,7 @@ function selectView(next) {
   $('sourceTab').setAttribute('aria-pressed', next === 'source');
   $('analysisTab').setAttribute('aria-pressed', next === 'analysis');
   const original = next === 'source' && !!sourceBlob;
-  const output = next === 'analysis' && !!latest?.video && latest.video.endsWith('.webm');
+  const output = next === 'analysis' && inlineVideo(latest?.video);
   const live = next === 'analysis' && !output && !!previewBlob && !!latest?.preview;
   show('sourceVideo', original); show('resultVideo', output); show('liveImage', live);
   show('dropContent', !file && !job && !busy);
@@ -187,7 +188,7 @@ function selectView(next) {
 }
 async function refreshPreview() {
   if (previewPending || document.hidden || !job || view !== 'analysis' || !latest?.preview ||
-      latest.preview_frame <= previewVersion || latest.video?.endsWith('.webm')) return;
+      latest.preview_frame <= previewVersion || inlineVideo(latest.video)) return;
   const key = job, version = latest.preview_frame;
   previewPending = true;
   try {
@@ -195,7 +196,7 @@ async function refreshPreview() {
     if (!response.ok) return;
     const frameHeader = response.headers.get('X-Preview-Frame');
     const data = await response.blob();
-    if (job !== key || !latest?.preview || view !== 'analysis' || latest.video?.endsWith('.webm')) return;
+    if (job !== key || !latest?.preview || view !== 'analysis' || inlineVideo(latest.video)) return;
     const url = URL.createObjectURL(data), previous = previewBlob;
     previewBlob = url;
     previewVersion = frameHeader === null ? version : Number(frameHeader);
@@ -406,10 +407,10 @@ function render(state) {
     (state.telemetry?.failure_stage ? ' · Failed stage: ' + label(state.telemetry.failure_stage) : '') +
     (state.preview_warning ? ' · '+state.preview_warning : ''));
   put('waitingText',state.phase);
-  put('waitingNote',state.video && !state.video.endsWith('.webm') ? 'Download the annotated video to play locally.' :
+  put('waitingNote',state.video && !inlineVideo(state.video) ? 'Download the annotated video to play locally.' :
     state.state === 'running' ? 'Annotated frames will appear here.' : 'No retained preview or browser-playable annotated video.');
   if (!state.preview) { releasePreview(); put('previewFrame','No live preview'); }
-  if (state.video?.endsWith('.webm')) put('previewFrame','Playback: ' + num(state.output_playback_fps) + ' fps');
+  if (inlineVideo(state.video)) put('previewFrame','Playback: ' + num(state.output_playback_fps) + ' fps');
   setBusy(state.state === 'running'); selectView(view);
   if (state.state !== 'running') {
     if (state.upload_retained === false) upload=null;

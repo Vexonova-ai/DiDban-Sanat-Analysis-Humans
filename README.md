@@ -10,7 +10,7 @@ A local, modular computer vision system for detecting people in video, tracking 
 - SegFormer B2 human parsing, category masks, crop-area coverage, presence flags, approximate dominant garment colors, and aggregate clothing statistics.
 - Ordered three-worker processing with bounded queues and backpressure, a sequential comparison mode, reusable model runtime, CPU/CUDA selection, and cooperative cancellation.
 - Dark responsive dashboard with uploads, latest-frame JPEG preview, progress, model readiness, person gallery, clothing analytics, queue and host resource monitoring, and artifact downloads.
-- Headless or live OpenCV processing, optional annotated WebM/AVI export, and configurable image retention.
+- Headless or live OpenCV processing, optional annotated WebM/AVI/MP4 export, runtime encoder probing, and configurable image retention.
 - JSON, CSV, JSONL, lossless masks and session ZIP exports with source-frame provenance.
 - Benchmarks with actual throughput, source/output FPS, frame latency percentiles, stage timings, queue utilization, frame accounting, and available CPU/RAM/GPU/VRAM statistics.
 
@@ -160,6 +160,8 @@ uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --liv
 uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --device cuda --export --format webm --max-frames 300
 # Annotated MJPG AVI export with live display
 uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --live --export --format avi
+# H.264 MP4 with NVENC when a compatible FFmpeg executable and GPU are available
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --device cuda --export --format mp4 --encoder auto
 # Sequential CPU run retaining metadata only
 uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --device cpu --execution-mode sequential --metadata-only --max-frames 300
 # ByteTrack-only tracking with clothing analysis disabled
@@ -177,7 +179,9 @@ Space pauses/resumes live presentation; Q, Esc, window close or Ctrl+C requests 
 | `--device auto\|cpu\|cuda` | Auto selects CUDA if available, otherwise CPU |
 | `--max-frames N` | 1–20,000 when specified; omission processes full input |
 | `--export`, `--no-export` | Annotated video on/off (standalone default off) |
-| `--format webm\|avi` | VP8 WebM (default) or MJPG AVI |
+| `--format webm\|avi\|mp4` | VP8 WebM (configured default), MJPG AVI or H.264 MP4 |
+| `--encoder auto\|software\|nvenc\|opencv` | Format-compatible encoder preference. Auto probes NVENC for MP4 and falls back when possible |
+| `--ffmpeg-path PATH` | Optional standalone FFmpeg executable, discovered on PATH by default |
 | `--output PATH` | Parent of unique sessions; `outputs/cli` |
 | `--output-width 0\|640\|1280\|1920` | Maximum rendered width (1280); 0 preserves size |
 | `--config PATH` | `configs/pipeline.yaml` |
@@ -209,6 +213,13 @@ The benchmark shares model/configuration and retention flags with the CLI except
 
 Processing FPS is completed frames divided by processing wall time; total FPS includes initialization/finalization. Source FPS is input metadata, playback FPS is encoder rate, render service FPS measures rendering calls, and live display FPS is based on actual presentations. Decode-to-completion latency includes queue waits. Reports include stage service samples and mean/P50/P95/P99, queue peak and time-weighted occupancy, processed/abandoned frame counts and optional resources. CUDA synchronization changes timing/overlap; compare only identical settings. Ratios are withheld for incompatible or incomplete trials. See [benchmark metrics and policy](docs/benchmark.md).
 
+For annotated export, a compatible standalone FFmpeg executable enables faster VP8
+and H.264 encoding. Supply its path via `--ffmpeg-path` or the YAML configuration.
+The encoder is selected by a real encode/decode probe at the requested size and
+playback rate. The report records submission latency, finalization, playback
+verification, codec, backend, fallback reasons and file size. See the measured
+[video encoding optimization results](docs/PERFORMANCE_OPTIMIZATION.md).
+
 ## Runtime configuration
 
 Edit `configs/pipeline.yaml` or supply `--config`. The runner validates supported settings; browser/CLI overrides take precedence where exposed.
@@ -226,6 +237,8 @@ Edit `configs/pipeline.yaml` or supply `--config`. The runner validates supporte
 | `pipeline.workers`, `pipeline.queue_size` | 3, 8 | Fixed threaded worker count and bounded FIFO capacity |
 | `pipeline.execution_mode` | threaded | Threaded or sequential processing |
 | `storage.save_masks`, `save_crops`, `save_overlays`, `save_preview`, `save_video` | true | Default retained artifacts; CLI export defaults independently to off |
+| `storage.video_format`, `storage.video_encoder` | webm, auto | Container and encoder preference |
+| `storage.ffmpeg_path` | null | Optional local standalone FFmpeg executable |
 | `storage.retain_uploads` | true | Dashboard upload retention; false removes job upload at terminal state |
 
 `detection.model`, `tracking.reid_model`, `fashion.model`, `storage.output_dir` and `storage.save_json` are descriptive/reference entries; select model and output locations through entry-point flags, and structured metadata is always written when processing reaches finalization. Frame limits, rendered width and video format are entry-point options. The live preview is available during processing even with final preview retention disabled.
@@ -244,7 +257,7 @@ Each job uses a unique session directory. Dashboard sessions are under `outputs/
 | `records/results.jsonl` | One source-aligned fashion observation per analyzed identity; attributes, mask paths and crop metadata |
 | `records/…/*.png` | Optional lossless binary masks (0/255) |
 | `person-<id>-source.jpg`, `person-<id>.jpg` | Optional source crop and segmentation overlay |
-| `annotated.webm` or `annotated.avi` | Optional annotated video with tracking and source-aligned overlays |
+| `annotated.webm`, `annotated.avi` or `annotated.mp4` | Optional verified annotated video with tracking and source-aligned overlays |
 | `results.zip` | Packaged retained session artifacts and optional sampled `preview.jpg` |
 
 Coverage is mask area divided by selected crop area. Presence uses the default 1% threshold; garment prevalence uses analyzed identities, while mean present coverage uses people with that category present. Colors are masked-pixel estimates with an explicit unknown bucket. Body categories retain coverage but are excluded from garment totals. IDs may repeat across independent sessions; join data using session ID, person ID and source frame. For precise fields and failure/retention semantics see [storage](docs/storage.md).
@@ -278,7 +291,7 @@ The Phase 7 Windows validation passed 551 tests with four opt-in skips in the in
 | Missing model/readiness check | Verify the default weights/cache or pass the corresponding local paths. Run the offline SegFormer diagnostic and restart the dashboard after adding assets. |
 | CUDA unavailable or native torchvision import fails | Run the inference environment checker; confirm the driver and matching Python/OS/CUDA wheels. Use `--device cpu` when CUDA is unavailable. Reinstall only incompatible packages with the guarded setup. |
 | Wrong torch version after sync | Use the guarded sync command, verify the local wheels, and run application commands with `--no-sync`. |
-| Video cannot be opened, FPS unavailable, or encoder error | Verify the file path and supported OpenCV decoder. Use `--format avi` if WebM export is unavailable, or omit `--export`. Browser playback uses WebM; AVI remains downloadable. |
+| Video cannot be opened, FPS unavailable, or encoder error | Verify the file path and supported decoder. Inspect the encoder fallback reasons, use `--format avi`, or omit `--export`. Browser playback supports WebM and compatible H.264 MP4. AVI remains downloadable. |
 | Dashboard port occupied | Use `--port 8766` and open the printed loopback address. |
 | Preview errors on Windows | The current preview is a bounded in-memory JPEG, eliminating the old `preview-next.jpg` replacement race. Refresh the browser or restart the local service after any failure. A preview encoding failure is reported while analysis continues. |
 | No confirmed people/clothing | Try a longer clip with sufficiently visible people and valid crops; confirmation requires repeated valid tracked observations. Check `fashion.enabled` and model readiness. |

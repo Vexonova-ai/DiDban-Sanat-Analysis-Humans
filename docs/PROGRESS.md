@@ -1089,3 +1089,103 @@ instruction and the established contribution workflow.
 Phase 8 documentation commit `f24507853eb093c64ccdf1b154056962c80a1130`
 (`docs: complete human analytics user and developer guide`). A subsequent progress-only
 commit records this reference. Both commits are local.
+
+## Additional checkpoint - Video encoding optimization
+
+### Completed work
+
+- Reproduced the previous annotated export implementation on the authorized
+  401-frame, 30 FPS `data/video2.mp4` before changing the code. Ran two
+  warmed headless CUDA trials each with export disabled, VP8 WebM and MJPEG
+  AVI. Verified actual codec, backend, pixel format and source/output geometry.
+- Identified the original single-threaded OpenCV FFmpeg/libvpx VP8 encoder
+  as the principal export bottleneck. A compatible portable FFmpeg 7.1
+  runtime successfully exercised NVIDIA H.264 NVENC on the local RTX 4050.
+  The existing FFmpeg 4.0 NVENC probe and OpenCV H.264 FFmpeg writer failed
+  to initialize. Media Foundation H.264 produced valid MP4 output with unknown
+  hardware status.
+- Implemented synchronous video encoder selection, runtime probing, ordered
+  raw BGR submission, format-preserving software fallback, verification
+  and atomic publication. Added MP4 support and configuration/CLI preferences
+  shared by the standalone CLI, dashboard and benchmark.
+- Preserved the three-stage bounded pipeline, detector, tracker, appearance
+  model, fashion model, precision and confirmation semantics. A disabled video
+  export bypasses encoder creation and writes. Headless runs without a retained
+  or supplied preview avoid preview JPEG encoding. Already compressed video
+  is stored directly in the session ZIP.
+- Recorded matched trials, isolated encoder throughput and quality differences,
+  configuration, diagnostics and remaining limitations in
+  [PERFORMANCE_OPTIMIZATION.md](PERFORMANCE_OPTIMIZATION.md).
+
+### Measured results
+
+All 16 warmed original and optimized full-video trials completed 401 frames
+with six confirmed people, identical tracking/confirmation workload, zero
+skipped or abandoned frames and valid session archive CRCs. Exported videos
+decoded to 401 frames at 1280 × 720, 30 FPS.
+
+| Variant (two-trial mean) | Processing FPS | End-to-end FPS |
+| --- | ---: | ---: |
+| Original no export | 14.43 | 14.10 |
+| Original WebM | 2.74 | 2.68 |
+| Original AVI | 15.57 | 13.25 |
+| Optimized no export | 15.15 | 14.86 |
+| Optimized real-time VP8 WebM | 14.35 | 13.63 |
+| Optimized AVI | 15.13 | 13.63 |
+| Optimized NVENC MP4 | 14.30 | 13.41 |
+| Optimized libx264 MP4 | 13.74 | 12.99 |
+
+Optimized WebM improved 5.24× in processing FPS and 5.09× in end-to-end
+FPS relative to the reproduced original WebM. Its output shrank from
+37.96 MiB to approximately 10.77 MiB with different VP8 quality settings.
+Isolated submission-plus-close throughput on 60 common annotated frames
+was 111.28 FPS for real-time VP8, 156.04 FPS for NVENC and 179.19 FPS for
+libx264. Complete analysis/export remained below the input's 30 FPS.
+The originally supplied headless 33.54 FPS observation remains unverified
+under the measured conditions.
+
+### Validation and technical decisions
+
+| Check | Actual result |
+| --- | --- |
+| Targeted encoder, configuration, integration and dashboard tests | 88 passed in 26.08 s. |
+| Full inference pytest suite with optional FFmpeg and NVENC tests | 570 passed, 4 skipped in 38.00 s, 100% measured core coverage. An initial NVENC test failed because the 128 × 72 fixture was below the hardware minimum. The corrected 640 × 480 fixture passed in the full rerun. |
+| Full lightweight pytest suite | 524 passed, 8 skipped in 25.94 s, 100% measured core coverage. |
+| Ruff lint/format (both environments), CLI/benchmark help, dashboard JavaScript and Git diff checks | Passed. |
+| Standalone CUDA MP4 CLI and paired NVENC export benchmark | 45 verified CLI frames, 25 verified frames per benchmark mode. Both entry points selected NVENC and completed. |
+| Actual NVENC rejection and missing executable fallback | Verified three-frame libx264 and Media Foundation MP4 outputs, respectively. |
+| Actual NVENC cancellation | 20 processed/verified frames at 30 FPS, 38 decoded and 18 abandoned due to cancellation, valid archive CRC. |
+
+FFmpeg is optional and its compatible portable executable was extracted into
+the ignored local output directory from a SHA-256-verified wheel. No
+system-wide installation, dependency synchronization, replacement PyTorch
+build, model download, or external repository operation occurred.
+
+### Modified files
+
+- `src/storage/video_encoder.py`, `src/pipeline/video_runner.py`,
+  `src/pipeline/configuration.py`, `src/pipeline/benchmark.py`
+- `scripts/analyze_video.py`, `configs/pipeline.yaml`,
+  `src/pipeline/dashboard.py`, `src/pipeline/dashboard.html`
+- `tests/unit/test_video_encoder.py`, `tests/unit/test_configuration.py`,
+  `tests/unit/test_dashboard.py`, `tests/integration/test_video_runner.py`
+- `README.md`, `docs/cli.md`, `docs/benchmark.md`, `docs/dashboard.md`,
+  `docs/storage.md`, `docs/PERFORMANCE_OPTIMIZATION.md`, `docs/PROGRESS.md`
+
+### Remaining limitations and next phase
+
+Hardware encoding and real-time software alternatives have sufficient measured
+isolated service capacity for 30 FPS at the tested resolution, while overall
+processing throughput remained approximately 14–15 FPS. Export quality
+differs with codec settings. Continued controlled host/model profiling,
+long-duration resource and quality measurements, and browser-specific H.264
+compatibility are potential subsequent tasks.
+
+Cancellation remains cooperative during blocking native operations. A stream
+failure removes its incomplete video and reports failure, and a successful
+cancel finalizes the completed frame prefix. Extended hardware, driver and
+resolution coverage remains dependent on the local runtime.
+
+The authorized encoding optimization is complete. Stop at this checkpoint
+and await the next instruction. The local phase commit uses the subject
+`perf(video): optimize annotated video encoding` and follows `aca8224`.

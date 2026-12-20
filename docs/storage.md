@@ -65,8 +65,9 @@ video; or choose `--no-save-masks`, `--no-save-crops`, `--no-save-overlays`,
 are `storage.save_masks`, `save_crops`, `save_overlays`, `save_preview` and `save_video`.
 Structured metadata always remains available; omitted image paths are null or absent
 from the legacy paths mapping. Live previews remain bounded in memory during processing
-and are released at session end if `save_preview` is false. CLI input files are never
-deleted or copied into session outputs. Set `storage.retain_uploads: false` in a dashboard
+and are released at session end if `save_preview` is false. A headless run without
+a preview consumer skips preview JPEG encoding when retention is disabled. CLI input
+files are never deleted or copied into session outputs. Set `storage.retain_uploads: false` in a dashboard
 configuration to discard server-generated uploads when jobs stop, and unused registered
 uploads on orderly server shutdown. The user's original local video remains untouched.
 The results archive excludes uploaded input. Keep all retained artifacts private.
@@ -76,6 +77,13 @@ failure preserves already committed records and attempts to export metadata mark
 `failed` with the processed-frame count; tracking observations delivered before an
 error can include a frame whose processing did not finish. An incomplete archive is
 removed. A failed runtime job remains explicitly failed.
+
+Annotated video selection uses `storage.video_format`, `storage.video_encoder` and
+`storage.ffmpeg_path`. The output is finalized and verified at its source playback
+rate and submitted frame count before the annotated artifact is published. An
+encoding or playback-verification failure removes the incomplete video. The report
+records the codec, backend, hardware status, encoder timing, file size and verified
+frame count. Completed video is stored in the ZIP without redundant deflation.
 
 Evaluator.evaluate accepts frame-record dictionaries with session, frame_id,
 elapsed_seconds, optional stage_seconds, identities and masks. identities maps a

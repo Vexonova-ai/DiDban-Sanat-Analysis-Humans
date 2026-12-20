@@ -23,6 +23,7 @@ class ControlledRunner:
     def run(self, video, root, options, emit, cancel, *, preview_store=None):
         root.mkdir()
         (root / "annotated.webm").write_bytes(b"0123456789")
+        (root / "annotated.mp4").write_bytes(b"0123456789")
         emit({"frames": 5})
         self.ready.set()
         assert cancel.wait(10)
@@ -47,6 +48,7 @@ def test_upload_run_cancel_and_range_download(service):
     key = json.loads(body)["id"]
     assert service.manager.runner.ready.wait(5)
     assert request(service, "GET", f"/artifacts/{key}/annotated.webm", headers=headers)[0] == 404
+    assert request(service, "GET", f"/artifacts/{key}/annotated.mp4", headers=headers)[0] == 404
     assert request(service, "POST", "/api/jobs", payload, headers)[0] == 400
     code, _, body = request(service, "GET", "/api/jobs/" + key, headers=headers)
     assert code == 200 and json.loads(body)["state"] == "running"
@@ -56,6 +58,8 @@ def test_upload_run_cancel_and_range_download(service):
     ranged = dict(headers, Range="bytes=2-5")
     code, info, body = request(service, "GET", f"/artifacts/{key}/annotated.webm", headers=ranged)
     assert code == 206 and body == b"2345" and info["Content-Range"] == "bytes 2-5/10"
+    code, info, body = request(service, "GET", f"/artifacts/{key}/annotated.mp4", headers=ranged)
+    assert code == 206 and body == b"2345" and info["Content-Type"] == "video/mp4"
     assert request(service, "GET", f"/artifacts/{key}/../../secret", headers=headers)[0] == 404
 
 

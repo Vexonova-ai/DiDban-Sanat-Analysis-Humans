@@ -67,7 +67,15 @@ def build_parser(*, legacy: bool = False, benchmark: bool = False) -> argparse.A
         if benchmark
         else "Write an annotated video into the session directory",
     )
-    parser.add_argument("--format", choices=("webm", "avi"), default="avi" if legacy else "webm")
+    parser.add_argument(
+        "--format", choices=("webm", "avi", "mp4"), default="avi" if legacy else None
+    )
+    parser.add_argument(
+        "--encoder",
+        choices=("auto", "software", "nvenc", "opencv"),
+        help="Encoder preference; nvenc requires MP4 and a successful hardware probe",
+    )
+    parser.add_argument("--ffmpeg-path", help="Optional path to an FFmpeg executable")
     parser.add_argument(
         "--output-width",
         type=int,
@@ -117,6 +125,8 @@ def load_run_options(args: argparse.Namespace) -> tuple[ModelPaths, RunOptions]:
         "save_crops": args.save_crops,
         "save_overlays": args.save_overlays,
         "save_preview": args.save_preview,
+        "video_encoder": args.encoder,
+        "ffmpeg_path": args.ffmpeg_path,
     }
     options = replace(
         defaults,
@@ -124,7 +134,7 @@ def load_run_options(args: argparse.Namespace) -> tuple[ModelPaths, RunOptions]:
         max_frames=args.max_frames,
         output_width=args.output_width,
         export_video=args.export,
-        video_format=args.format,
+        video_format=args.format or defaults.video_format,
         use_reid=defaults.use_reid and not args.no_reid,
         fashion_enabled=defaults.fashion_enabled and not args.no_fashion,
     )
@@ -192,6 +202,7 @@ def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
         return runner.run(args.video, root, options, emit, cancel, frame_sink=frame_sink)
 
     previous_handler = signal.signal(signal.SIGINT, lambda *_: cancel.set())
+    started = perf_counter()
     try:
         if args.live:
             from src.pipeline.live_display import LiveDisplay
@@ -212,6 +223,18 @@ def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
     )
     if report.get("download"):
         print(f"Session results: {root}")
+    if report.get("encoding"):
+        encoding = report["encoding"]
+        print(
+            f"Video: {encoding['encoder']} ({encoding['backend']}) | "
+            f"{encoding['verified_frames']} verified frames | "
+            f"{encoding['mean_write_ms']:.2f} ms/frame submission | "
+            f"{encoding['file_bytes'] / 1024**2:.2f} MiB",
+        )
+        for fallback in encoding["fallbacks"]:
+            print(f"Encoder selection: {fallback}")
+    total_seconds = perf_counter() - started
+    print(f"End to end: {total_seconds:.2f} s | {report['frames'] / total_seconds:.2f} FPS")
     if report.get("display_fps") is not None:
         print(
             f"Display: {report['displayed_frames']} frames | "

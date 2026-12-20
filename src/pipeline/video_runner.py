@@ -9,7 +9,7 @@ from pathlib import Path
 from threading import Event, Lock
 from time import perf_counter
 from uuid import uuid4
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import numpy as np
 
@@ -61,7 +61,8 @@ class VideoRunner:
             raise RuntimeError("This inference runtime is already processing a video")
         try:
             if preview_store is None:
-                preview_store = PreviewStore()
+                if options.save_preview:
+                    preview_store = PreviewStore()
             else:
                 preview_store.clear()
             if profiler is not None:
@@ -95,7 +96,7 @@ class VideoRunner:
         emit: Callable[[dict], None],
         cancel: Event,
         *,
-        preview_store: PreviewStore,
+        preview_store: PreviewStore | None,
         frame_sink: Callable[[np.ndarray, dict], float | None] | None,
         profiler: RunProfiler | None,
     ) -> dict:
@@ -113,6 +114,7 @@ class VideoRunner:
         from src.storage.renderer import VideoRenderer
         from src.storage.repository import DataStorage
         from src.storage.session_results import SessionResults
+        from src.storage.video_encoder import VideoEncoder
         from src.tracking.identity_manager import IdentityConfig, IdentityManager
         from src.tracking.person_tracker import ByteTrackConfig, PersonTracker
         from src.tracking.reid_model import ReIDConfig, ReIDModel
@@ -153,6 +155,9 @@ class VideoRunner:
             "source_reported_frames": source_count,
             "source_limit_excluded_frames": excluded,
             "termination_reason": "cancelled",
+            "output_playback_fps": None,
+            "encoding": None,
+            "video": None,
         }
         if cancel.is_set():
             return cancelled_before_processing
@@ -246,6 +251,7 @@ class VideoRunner:
         )
         renderer = VideoRenderer()
         writer = None
+        encoding = None
         video_name = f"annotated.{options.video_format}"
         seen, results, gallery = set(), [], []
         aggregate_people = -1
@@ -369,21 +375,20 @@ class VideoRunner:
                             height -= height % 2
                             image = cv2.resize(image, (options.output_width, height))
                     if options.export_video:
-                        with profiler.measure("encode") if profiler else nullcontext():
-                            if writer is None:
-                                codec = "VP80" if options.video_format == "webm" else "MJPG"
-                                writer = cv2.VideoWriter(
-                                    str(root / video_name),
-                                    cv2.VideoWriter_fourcc(*codec),
+                        if writer is None:
+                            try:
+                                writer = VideoEncoder(
+                                    root / video_name,
                                     fps,
                                     (image.shape[1], image.shape[0]),
+                                    options.video_encoder,
+                                    options.ffmpeg_path,
                                 )
-                                if not writer.isOpened():
-                                    raise RuntimeError(
-                                        f"Cannot encode {options.video_format.upper()} video at "
-                                        f"{root / video_name}; check the output path or choose "
-                                        "another format"
-                                    )
+                            except BaseException:
+                                if profiler is not None:
+                                    profiler.fail("encode")
+                                raise
+                        with profiler.measure("encode") if profiler else nullcontext():
                             writer.write(image)
                     timings["fashion_storage_render"] += perf_counter() - step
                     frames += 1
@@ -409,13 +414,14 @@ class VideoRunner:
                             last_display = presented_at
                         display_wait_seconds += perf_counter() - display_started
                     if frames == 1 or frames % 5 == 0 or confirmed:
-                        with profiler.measure("preview") if profiler else nullcontext():
-                            if preview_store.publish(frame.frame_id, image):
-                                preview_warning = None
-                            else:
-                                preview_warning = (
-                                    "Live preview encoding failed; analysis is continuing."
-                                )
+                        if preview_store is not None:
+                            with profiler.measure("preview") if profiler else nullcontext():
+                                if preview_store.publish(frame.frame_id, image):
+                                    preview_warning = None
+                                else:
+                                    preview_warning = (
+                                        "Live preview encoding failed; analysis is continuing."
+                                    )
                         elapsed = perf_counter() - started
                         with profiler.measure("progress") if profiler else nullcontext():
                             emit(
@@ -448,23 +454,31 @@ class VideoRunner:
                 raise ValueError("The video contains no decodable frames")
             if profiler is not None:
                 profiler.end_processing()
+            elapsed = perf_counter() - started
+            if writer is not None:
+                try:
+                    encoding = writer.finish()
+                except BaseException:
+                    if profiler is not None:
+                        profiler.fail("encode")
+                    raise
         except BaseException as error:
             # A failed inference may leave a cached native model in an unusable state.
             self._inference = None
             self._inference_key = None
+            if writer is not None:
+                try:
+                    writer.abort()
+                except Exception as cleanup_error:
+                    error.add_note(f"Could not discard incomplete video: {cleanup_error}")
             try:
                 session.export("failed", frames)
             except Exception as export_error:
                 error.add_note(f"Could not export partial metadata: {export_error}")
             raise
         finally:
-            try:
-                if writer is not None:
-                    writer.release()
-            finally:
-                tracking.reset()
-        elapsed = perf_counter() - started
-        latest = preview_store.snapshot()
+            tracking.reset()
+        latest = preview_store.snapshot() if preview_store is not None else None
         if cancel.is_set():
             termination = "cancelled"
         elif options.max_frames is not None and decoded_frames >= options.max_frames:
@@ -509,9 +523,10 @@ class VideoRunner:
             "display_wait_seconds": display_wait_seconds,
             "displayed_frames": displayed_frames,
             "display_fps": display_fps,
-            "output_playback_fps": fps if options.export_video and frames else None,
+            "output_playback_fps": encoding["playback_fps"] if encoding is not None else None,
             "processing_fps": frames / elapsed if elapsed else 0,
-            "video": video_name if options.export_video and frames else None,
+            "video": video_name if encoding is not None else None,
+            "encoding": encoding,
             "preview_frame": latest.frame_id if latest is not None else None,
             "preview_saved": options.save_preview and latest is not None,
             "preview_warning": preview_warning,
@@ -552,7 +567,11 @@ class VideoRunner:
                 archive_created = True
                 for path in root.rglob("*"):
                     if path.is_file() and path != temporary_archive:
-                        archive.write(path, path.relative_to(root))
+                        archive.write(
+                            path,
+                            path.relative_to(root),
+                            compress_type=ZIP_STORED if path.name == video_name else ZIP_DEFLATED,
+                        )
                 if latest is not None and options.save_preview:
                     archive.writestr("preview.jpg", latest.jpeg)
             temporary_archive.rename(archive_path)

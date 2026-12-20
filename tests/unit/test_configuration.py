@@ -43,6 +43,9 @@ def test_configuration_defaults() -> None:
             "save_overlays": True,
             "save_preview": True,
             "save_video": True,
+            "video_format": "webm",
+            "video_encoder": "auto",
+            "ffmpeg_path": None,
             "retain_uploads": True,
         },
     }
@@ -71,6 +74,9 @@ def test_yaml_overrides_runtime_settings(tmp_path):
                     "save_overlays": False,
                     "save_preview": False,
                     "save_video": False,
+                    "video_format": "mp4",
+                    "video_encoder": "software",
+                    "ffmpeg_path": "ffmpeg.exe",
                     "retain_uploads": False,
                 },
             }
@@ -96,6 +102,9 @@ def test_yaml_overrides_runtime_settings(tmp_path):
         save_overlays=False,
         save_preview=False,
         export_video=False,
+        video_format="mp4",
+        video_encoder="software",
+        ffmpeg_path="ffmpeg.exe",
         retain_uploads=False,
     )
 
@@ -117,6 +126,10 @@ def test_yaml_overrides_runtime_settings(tmp_path):
         {"use_reid": "false"},
         {"fashion_enabled": 0},
         {"execution_mode": "invalid"},
+        {"video_format": "mkv"},
+        {"video_encoder": "invalid"},
+        {"video_encoder": "nvenc", "video_format": "webm"},
+        {"ffmpeg_path": ""},
     ],
 )
 def test_invalid_runtime_options(options):
