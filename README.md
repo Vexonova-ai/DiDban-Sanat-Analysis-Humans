@@ -1,144 +1,306 @@
 # DiDban-Sanat-Analysis-Humans
 
-A modular, local computer vision project for person detection, anonymous within-video
-tracking, clothing segmentation, storage and evaluation.
+A local, modular computer vision system for detecting people in video, tracking anonymous session identities, and analyzing clothing with pretrained models. The project provides a responsive browser dashboard, a standalone OpenCV/console CLI, structured session exports, and reproducible performance benchmarking through one shared Python pipeline.
 
-**A local video-testing dashboard now connects detection, tracking, confirmation,
-clothing analysis and storage.**
+## Features
 
-The objective is independently testable object-oriented components with SOLID boundaries,
-stable contracts and a reviewed integration workflow. The current application processes
-video sequentially in a background job; multi-worker queues remain future work.
+- YOLOv8 person detection with original-frame coordinates and independent crops.
+- ByteTrack tracking, optional OSNet appearance association, and anonymous IDs scoped to one video.
+- Configurable confirmation after 15 distinct valid observations by default; the best valid source crop is selected automatically.
+- SegFormer B2 human parsing, category masks, crop-area coverage, presence flags, approximate dominant garment colors, and aggregate clothing statistics.
+- Ordered three-worker processing with bounded queues and backpressure, a sequential comparison mode, reusable model runtime, CPU/CUDA selection, and cooperative cancellation.
+- Dark responsive dashboard with uploads, latest-frame JPEG preview, progress, model readiness, person gallery, clothing analytics, queue and host resource monitoring, and artifact downloads.
+- Headless or live OpenCV processing, optional annotated WebM/AVI export, and configurable image retention.
+- JSON, CSV, JSONL, lossless masks and session ZIP exports with source-frame provenance.
+- Benchmarks with actual throughput, source/output FPS, frame latency percentiles, stage timings, queue utilization, frame accounting, and available CPU/RAM/GPU/VRAM statistics.
 
-## Try the dashboard
-
-With the documented inference environment and local model weights ready:
-
-```powershell
-uv run --no-sync python -m scripts.dashboard
-```
-
-Open **http://127.0.0.1:8765**, choose a video, set a frame limit, and select **Run analysis**.
-Compare original and annotated video, inspect confirmed clothing crops, and download
-the video, masks and JSON report. All uploads and results stay on this computer.
-See [dashboard setup and testing](docs/dashboard.md) for model setup, limitations and
-the exact validation performed. Runtime checks are not real-world accuracy measurements.
-
-## Standalone video analysis
-
-```powershell
-uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --live --export
-```
-
-Use `--headless` for console-only processing. See [the standalone CLI guide](docs/cli.md)
-for configuration, keyboard controls, output formats, and examples.
-
-## Benchmark sequential and threaded execution
-
-```powershell
-uv run --no-sync python -m scripts.benchmark data/authorized-video.mp4 --device cuda --max-frames 300 --repeats 3
-```
-
-See [benchmarking and profiling](docs/benchmark.md) for the warm-up policy, metric
-definitions, resource sampling and machine-readable JSON report.
-
-## Future architecture
+## Architecture
 
 ```mermaid
 flowchart LR
-  Video --> Detection[VideoReader / YOLOv8 / Crops]
-  Detection --> Packet[DetectionPacket]
-  Packet --> Q1[Bounded Queue 1]
-  Q1 --> Tracking[ByteTrack / OSNet / Identity / Buffer]
-  Tracking --> Person[ConfirmedPerson: 15 valid frames]
-  Person --> Q2[Bounded Queue 2]
-  Q2 --> Fashion[SegFormer / Masks / Attributes]
-  Fashion --> Result[FashionResult]
-  Result --> Storage[Storage and Evaluation]
+    V[Local video] --> D[Decode and YOLO detection]
+    D --> Q1[Bounded detection queue]
+    Q1 --> T[ByteTrack, optional OSNet, identity and buffer]
+    T --> Q2[Bounded tracking queue]
+    Q2 --> F[SegFormer, storage, rendering and encoding]
+    F --> O[Session metadata and artifacts]
+    F --> P[Latest JPEG or live display]
+    O --> A[Dashboard, CLI and benchmark]
+    P --> A
 ```
 
-Three future workers own detection, tracking, and fashion/storage respectively.
-See [architecture and unresolved policies](docs/architecture.md).
+The job thread consumes tracking packets and owns parsing, persistence and rendering; dedicated detection and tracking threads produce them. Both queues default to eight packets, including frames with zero detections to preserve ordering. The sequential mode uses the same stage functions. Models are reused for compatible runs; tracking, buffer and gallery state are initialized independently per video. The OpenCV live window runs on the calling thread, with its own synchronized display boundary. The browser dashboard uses a loopback-only standard-library HTTP server, incremental gallery updates and a bounded in-memory preview.
 
-## Technology and initial models
+See [architecture](docs/architecture.md), [data contracts](docs/data_contract.md), and [engineering ownership](docs/module_responsibilities.md).
 
-Python 3.12, uv, PyTorch 2.9.0, torchvision 0.24.0, NumPy, OpenCV, Ultralytics,
-Transformers, Pillow, YAML, pytest/pytest-cov, Ruff, Git and GitHub Actions.
-The optional inference extra keeps CI lightweight.
-
-Candidates: YOLOv8 yolov8n.pt (person, size 640), ByteTrack, OSNet osnet_x1_0,
-and [mattmdjaga/segformer_b2_clothes](https://huggingface.co/mattmdjaga/segformer_b2_clothes).
-See the [model registry](docs/model_registry.md) for pending compatibility, provenance,
-category and license checks. No model weights are included or downloaded by setup.
-
-## Repository structure
+## Project structure
 
 ```text
-.github/           CI, issue templates and pull request template
-src/core/          Shared schemas, abstract interfaces and exceptions
-src/detection/     Video decoding, person detection and crops
-src/tracking/      ByteTrack, OSNet and anonymous session identities
-src/buffer/        Quality selection and once-per-session confirmation
-src/fashion/       Clothing segmentation and optional colors
-src/pipeline/      Sequential runner and local browser dashboard
-src/storage/       Masks, JSON records, rendering and evaluation
-tests/            Synthetic fixtures, fakes, unit and contract integration tests
-configs/          Provisional pipeline.yaml
-scripts/          Environment diagnostics, inference checks and dashboard launcher
-docs/             Architecture, contracts, setup, ownership and workflow
-data/ weights/ outputs/  Ignored local artifacts, with tracked placeholders
+src/core/          Shared schemas, interfaces and exceptions
+src/detection/     Video reader, YOLO detector, preprocessing and crops
+src/tracking/      ByteTrack, OSNet, session identity manager
+src/buffer/        Quality selection and confirmation
+src/fashion/       SegFormer, mask and attribute extraction
+src/pipeline/      Runtime, bounded transport, dashboard, preview, profiling and benchmark
+src/storage/       Rendering, records, masks, aggregates and evaluation
+scripts/           Dashboard, CLI, benchmark and model/environment diagnostics
+configs/           Runtime YAML configuration
+tests/            Unit tests, test-only fakes and integration tests
+.github/           CI and contribution templates
+docs/             Setup, contracts, implementation guides and upgrade checkpoints
+data/ weights/ outputs/  Ignored local input, checkpoints and generated results
 ```
 
-## Setup and validation
+## Installation
 
-Install uv with `winget install --id astral-sh.uv --exact` on Windows, or follow the
-[uv installation guide](https://docs.astral.sh/uv/getting-started/installation/).
-From a checkout of the approved bootstrap changes:
+### Requirements
+
+- Python 3.12, uv, Git, and a compatible OS/architecture. Local validation used Windows x86-64.
+- PyTorch 2.9.0 and torchvision 0.24.0 for inference. CPU is supported; CUDA requires an NVIDIA GPU, a compatible driver and CUDA-enabled wheels. The validated build was `+cu128` on an RTX 4050 Laptop GPU.
+- OpenCV, Ultralytics, Transformers, NumPy, Pillow and torchreid are installed via the inference extra. A local display is needed for `--live`; headless processing needs no GUI. Optional system sampling depends on available providers such as psutil and `nvidia-smi`.
+- Local model assets and an authorized video. Plan disk space for uploads, masks and annotated video; model weights and outputs stay outside Git.
+
+Install uv if needed from the [official installation guide](https://docs.astral.sh/uv/getting-started/installation/). Windows PowerShell example:
 
 ```powershell
+winget install --id astral-sh.uv --exact
+uv --version
 uv python install 3.12
 uv venv --python 3.12
-uv sync --locked
-uv run --no-sync python scripts/check_environment.py
-uv run --no-sync pytest -v
-uv run --no-sync ruff check .
-uv run --no-sync ruff format --check .
 ```
 
-This installs only infrastructure dependencies. For inference, install your verified
-local torch 2.9.0 and torchvision 0.24.0 wheels, then synchronize using:
+Run the rest of the commands from the repository root. Skip environment creation if your existing Python 3.12 environment works.
+
+### Inference environment and local PyTorch wheels
+
+Follow the [development guide](docs/development_guide.md). If torch and torchvision are already working at the required versions, retain them. Otherwise obtain compatible verified wheels for your OS, Python 3.12 ABI and desired CPU/CUDA build. The following optional installation method uses supplied local wheels; enter their directory and exact filenames interactively:
+
+```powershell
+$wheelDirectory = Read-Host "Directory containing compatible local wheels"
+Get-ChildItem -LiteralPath $wheelDirectory -Filter '*.whl'
+$torchWheelName = Read-Host "Exact verified torch wheel filename"
+$visionWheelName = Read-Host "Exact verified torchvision wheel filename"
+$torchWheel = Join-Path $wheelDirectory $torchWheelName
+$visionWheel = Join-Path $wheelDirectory $visionWheelName
+uv pip install --python .venv/Scripts/python.exe $torchWheel $visionWheel
+```
+
+With the compatible wheels installed, synchronize all other inference dependencies and verify native operations:
 
 ```powershell
 uv sync --locked --extra inference --inexact --no-install-package torch --no-install-package torchvision
 uv run --no-sync python scripts/check_environment.py --inference
 ```
 
-Follow the complete [portable wheel setup](docs/development_guide.md) first. Never
-commit local paths or wheel files. Bare uv sync/run can remove or replace supplied
-builds: always use the guarded sync and `--no-sync` in the inference environment.
+Use the guarded sync for every subsequent inference synchronization and `uv run --no-sync` for application commands. On Unix the equivalent environment interpreter is `.venv/bin/python`, with Unix-compatible wheels and shell syntax. If suitable wheels are unavailable, consult the official [PyTorch installation instructions](https://pytorch.org/get-started/locally/) and obtain approval before replacing the local build. The environment checker exercises native CPU operations and CUDA when available; pretrained tests are separate.
 
-## Team responsibilities and contribution
+### Lightweight developer and CI environment
 
-Roles 01-05 own detection, tracking/ReID/buffer, fashion, integration, and storage/evaluation.
-See [ownership, target files, inputs and acceptance criteria](docs/module_responsibilities.md).
-Feature branches target develop through Conventional Commits, passing CI and reviewed
-PRs. main is stable. See the [beginner Git workflow](docs/git_workflow.md) and AGENTS.md.
-Breaking shared contracts require a dedicated PR and project leader approval.
+Use a separate environment so the infrastructure dependency sync preserves your inference installation. The hosted CI job uses Ubuntu and the `vision-tests` dependency group.
 
-## Status and limitations
+```powershell
+$env:UV_PROJECT_ENVIRONMENT = '.venv-ci'
+uv sync --locked --group vision-tests
+uv run --no-sync python scripts/check_environment.py
+uv run --no-sync pytest -q
+Remove-Item Env:UV_PROJECT_ENVIRONMENT
+```
 
-Only infrastructure, passive contracts, ABCs and test doubles exist. Contract conventions
-are documented, not runtime-enforced. No feature accuracy, production performance,
-model compatibility or GPU memory suitability is claimed. Buffer thresholds/expiration,
-attribute schema, tracker integration and lifecycle policies remain unresolved. Full
-video annotation needs original frame and tracking data beyond the confirmation contract.
-See [data contracts](docs/data_contract.md) and the validation record for measured checks.
+The lightweight environment supports synthetic decoder, pipeline, storage and HTTP tests without pretrained model dependencies.
 
-## License and privacy
+## Model downloads and configuration
 
-The existing MIT LICENSE is preserved. Third-party software, checkpoints and datasets
-have separate terms requiring review. Use anonymous identities scoped to each video.
-Human parsing and face segmentation are not facial recognition. No facial recognition
-or persistent cross-video identity database is planned. Keep inference local, restrict
-sensitive video access, minimize retention, and never commit recordings, personal images,
-weights, embeddings or generated results. Phase 0 introduces no telemetry or cloud upload.
+Download the authorized artifacts manually before inference. Review upstream license and dataset terms for your intended use. The application expects the following defaults:
+
+| Stage | Model and local location | Source |
+| --- | --- | --- |
+| Detection | `weights/yolov8n.pt` | [Ultralytics assets v8.3.0 release](https://github.com/ultralytics/assets/releases/tag/v8.3.0), select `yolov8n.pt` |
+| Tracking | ByteTrack from the installed `trackers` package | Included dependency, no checkpoint |
+| Appearance association | OSNet x1.0, MSMT17-combineall, `weights/osnet_x1_0_msmt17.pth` | [Upstream model zoo](https://kaiyangzhou.github.io/deep-person-reid/MODEL_ZOO), [checkpoint](https://drive.google.com/file/d/1IosIFlLiulGIjwW3H8uMRmx3MzPwf86x/view) |
+| Human parsing | `mattmdjaga/segformer_b2_clothes`, pinned revision `584abc1e1d260e23c0fc627c5217a09b2b461046` | [Hugging Face model](https://huggingface.co/mattmdjaga/segformer_b2_clothes) in the local Hugging Face cache |
+
+After reviewing the model terms, run the explicit SegFormer diagnostic once with network access to populate the cache and test the checkpoint. It processes an artificial image and saves local test artifacts. Omit this download step when the pinned cache already exists.
+
+```powershell
+uv run --no-sync python -m scripts.check_fashion --device auto --revision 584abc1e1d260e23c0fc627c5217a09b2b461046
+uv run --no-sync python -m scripts.check_fashion --device auto --offline --revision 584abc1e1d260e23c0fc627c5217a09b2b461046
+```
+
+The second command verifies offline access. Dashboard, standalone CLI and benchmark load local checkpoints/cached files without automatic model downloads. The model registry records the verified checkpoint provenance and observed SHA-256 fingerprints ([model registry](docs/model_registry.md)). Optional ByteTrack-only and fashion-disabled runs are supported; they omit the corresponding model requirement.
+
+## Run the dashboard
+
+```powershell
+uv run --no-sync python -m scripts.dashboard
+```
+
+On Windows, `.\start_dashboard.cmd` launches the same application. Open **http://127.0.0.1:8765** in your browser. The service binds to loopback and accepts one processing job at a time.
+
+1. Check model readiness, select or drop a video (maximum 512 MiB), and choose Auto, CPU or CUDA.
+2. Set the frame limit (default 300), output width, video export and image/upload retention preferences.
+3. Select **Run analysis**. Inspect the live annotated preview, throughput, latency, queue depth, host resources and anonymous person counts. Switch between original and analysis views.
+4. Review confirmed-person cards and clothing statistics, then download the ZIP, annotated video or structured files. Use **Cancel analysis** when needed; active native inference must finish before shutdown.
+
+```powershell
+uv run --no-sync python -m scripts.dashboard --port 8766 --config configs/pipeline.yaml --output outputs/dashboard
+```
+
+Dashboard flags: `--port`, `--config`, `--output`, `--detector-weights`, `--reid-weights`, `--reid-model`. Defaults are port 8765, `configs/pipeline.yaml`, `outputs/dashboard`, and the default local checkpoints above. Refresh reconnects to an existing session while the server remains running. Ctrl+C stops the local service. See the [dashboard guide](docs/dashboard.md).
+
+## Standalone CLI
+
+Replace `data/authorized-video.mp4` with a video you are authorized to process.
+
+```powershell
+# Headless processing of the full input (no annotated video by default)
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --headless
+# Live OpenCV display with GPU selection
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --live --device auto
+# Headless annotated WebM export on CUDA
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --device cuda --export --format webm --max-frames 300
+# Annotated MJPG AVI export with live display
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --live --export --format avi
+# Sequential CPU run retaining metadata only
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --device cpu --execution-mode sequential --metadata-only --max-frames 300
+# ByteTrack-only tracking with clothing analysis disabled
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --no-reid --no-fashion
+```
+
+Space pauses/resumes live presentation; Q, Esc, window close or Ctrl+C requests cancellation. Headless runs print progress. Processed frames are rendered with person/track IDs; masks appear on their matching source frame. Output playback uses source FPS without audio. CLI exit codes are 0 (completion), 130 (cancellation), 2 (invalid arguments/settings), and 1 (runtime failure).
+
+### CLI arguments
+
+| Argument | Meaning/default |
+| --- | --- |
+| `video` | Required authorized local video path |
+| `--live`, `--headless` | Live window or default headless mode |
+| `--device auto\|cpu\|cuda` | Auto selects CUDA if available, otherwise CPU |
+| `--max-frames N` | 1–20,000 when specified; omission processes full input |
+| `--export`, `--no-export` | Annotated video on/off (standalone default off) |
+| `--format webm\|avi` | VP8 WebM (default) or MJPG AVI |
+| `--output PATH` | Parent of unique sessions; `outputs/cli` |
+| `--output-width 0\|640\|1280\|1920` | Maximum rendered width (1280); 0 preserves size |
+| `--config PATH` | `configs/pipeline.yaml` |
+| `--detector-weights PATH` | `weights/yolov8n.pt` |
+| `--reid-weights PATH`, `--reid-model NAME` | OSNet checkpoint and `osnet_x1_0` variant |
+| `--fashion-model ID`, `--fashion-revision REV` | Pinned SegFormer cache model/revision |
+| `--execution-mode threaded\|sequential`, `--queue-size N` | Stage mode and FIFO capacity |
+| `--image-size N`, `--confidence FLOAT` | Detector size and confidence threshold |
+| `--confirmation-frames N`, `--buffer-ttl SEC`, `--min-sharpness FLOAT` | Confirmation and quality/expiration settings |
+| `--reid-refresh-frames N` | Appearance update interval |
+| `--no-reid`, `--no-fashion` | Disable corresponding optional inference |
+| `--save-masks`, `--no-save-masks` | PNG mask retention |
+| `--save-crops`, `--no-save-crops` | Selected source JPEG retention |
+| `--save-overlays`, `--no-save-overlays` | Segmentation overlay JPEG retention |
+| `--save-preview`, `--no-save-preview` | Final preview retention |
+| `--metadata-only` | Override all image and video retention options to preserve metadata only |
+| `--help` | Display actual argument choices |
+
+The legacy `scripts.check_tracking` diagnostic also uses the shared runner with its sequential, 300-frame and AVI defaults. See the [CLI guide](docs/cli.md).
+
+## Benchmark and profiling
+
+```powershell
+uv run --no-sync python -m scripts.benchmark data/authorized-video.mp4 --device auto --max-frames 300 --repeats 3
+uv run --no-sync python -m scripts.benchmark data/authorized-video.mp4 --device cuda --max-frames 300 --warmup-frames 30 --repeats 3 --synchronize-cuda
+```
+
+The benchmark shares model/configuration and retention flags with the CLI except live/headless and execution-mode selection; it always compares both modes headlessly. Additional options are `--repeats` (3 per mode), `--warmup-frames` (30), `--sample-interval` (1 second), `--synchronize-cuda` (off), `--export` (off), and `--output` (`outputs/benchmarks`). Use identical settings and sufficient warm-up for comparison. Each trial warms a fresh runtime on the same prefix; measurements reset identities and reuse warmed models. The benchmark reports whether fashion actually ran during warm-up. Temporary artifacts are cleaned and a versioned `benchmark-<id>.json` is retained.
+
+Processing FPS is completed frames divided by processing wall time; total FPS includes initialization/finalization. Source FPS is input metadata, playback FPS is encoder rate, render service FPS measures rendering calls, and live display FPS is based on actual presentations. Decode-to-completion latency includes queue waits. Reports include stage service samples and mean/P50/P95/P99, queue peak and time-weighted occupancy, processed/abandoned frame counts and optional resources. CUDA synchronization changes timing/overlap; compare only identical settings. Ratios are withheld for incompatible or incomplete trials. See [benchmark metrics and policy](docs/benchmark.md).
+
+## Runtime configuration
+
+Edit `configs/pipeline.yaml` or supply `--config`. The runner validates supported settings; browser/CLI overrides take precedence where exposed.
+
+| YAML key | Default | Effect |
+| --- | --- | --- |
+| `detection.image_size`, `detection.confidence` | 640, 0.1 | YOLO inference size and threshold |
+| `detection.device`, `fashion.device` | auto, auto | Shared CPU/CUDA selection; explicit devices must agree |
+| `tracking.algorithm` | bytetrack | Supported tracker |
+| `tracking.use_reid`, `tracking.reid_refresh_frames` | true, 15 | Appearance association and refresh interval |
+| `buffer.confirmation_frames` | 15 | Distinct valid observations required |
+| `buffer.ttl_seconds`, `buffer.max_pending` | 30.0, 256 | Incomplete buffer expiry and capacity |
+| `buffer.min_crop_pixels`, `buffer.min_sharpness` | 64, 0.0 | Crop quality eligibility |
+| `fashion.enabled` | true | Parse each confirmed identity once |
+| `pipeline.workers`, `pipeline.queue_size` | 3, 8 | Fixed threaded worker count and bounded FIFO capacity |
+| `pipeline.execution_mode` | threaded | Threaded or sequential processing |
+| `storage.save_masks`, `save_crops`, `save_overlays`, `save_preview`, `save_video` | true | Default retained artifacts; CLI export defaults independently to off |
+| `storage.retain_uploads` | true | Dashboard upload retention; false removes job upload at terminal state |
+
+`detection.model`, `tracking.reid_model`, `fashion.model`, `storage.output_dir` and `storage.save_json` are descriptive/reference entries; select model and output locations through entry-point flags, and structured metadata is always written when processing reaches finalization. Frame limits, rendered width and video format are entry-point options. The live preview is available during processing even with final preview retention disabled.
+
+## Results and output formats
+
+Each job uses a unique session directory. Dashboard sessions are under `outputs/dashboard/<job-id>` (uploads in `outputs/dashboard/uploads`), standalone sessions under `outputs/cli/session-<id>`, legacy runs under `outputs/tracking-check-<id>`, and benchmark reports under `outputs/benchmarks`. All are ignored by Git.
+
+| Artifact | Contents |
+| --- | --- |
+| `report.json` | Effective configuration, resolved device, counts, timing, aggregation and artifact references |
+| `persons.json` | Versioned session metadata for observed identities, confirmation and optional fashion result |
+| `persons.csv` | One row per observed identity, source/confirmation frames, counts and retained image references |
+| `categories.csv` | Predicted category rows with garment flag, pixel count, coverage, presence, color and retained mask path |
+| `aggregates.csv` | Category/color counts, explicit denominators and ratios |
+| `records/results.jsonl` | One source-aligned fashion observation per analyzed identity; attributes, mask paths and crop metadata |
+| `records/…/*.png` | Optional lossless binary masks (0/255) |
+| `person-<id>-source.jpg`, `person-<id>.jpg` | Optional source crop and segmentation overlay |
+| `annotated.webm` or `annotated.avi` | Optional annotated video with tracking and source-aligned overlays |
+| `results.zip` | Packaged retained session artifacts and optional sampled `preview.jpg` |
+
+Coverage is mask area divided by selected crop area. Presence uses the default 1% threshold; garment prevalence uses analyzed identities, while mean present coverage uses people with that category present. Colors are masked-pixel estimates with an explicit unknown bucket. Body categories retain coverage but are excluded from garment totals. IDs may repeat across independent sessions; join data using session ID, person ID and source frame. For precise fields and failure/retention semantics see [storage](docs/storage.md).
+
+## Validation and tests
+
+```powershell
+uv run --no-sync pytest -q
+uv run --no-sync pytest -q -o addopts=tests/integration
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+```
+
+Use the inference environment for all four opt-in pretrained tests (requires the local weights/cache):
+
+```powershell
+$env:RUN_PRETRAINED_INTEGRATION = '1'
+$env:REID_WEIGHTS_PATH = (Resolve-Path weights/osnet_x1_0_msmt17.pth).Path
+$env:YOLO_WEIGHTS_PATH = (Resolve-Path weights/yolov8n.pt).Path
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+uv run --no-sync pytest -q -o addopts=tests/integration/test_pretrained_tracking.pytests/unit/tracking/test_reid_model.py::test_real_osnet_smoke
+```
+
+The Phase 7 Windows validation passed 551 tests with four opt-in skips in the inference environment, 508 tests with five skips in the lightweight environment, and all four separately executed pretrained cases. CPU/CUDA model video, exports, dashboard cancellation and benchmark checks used generated clips derived from a bundled sample image. Both suites passed the existing 100% `src.core` coverage gate; this coverage concerns the shared core only. See [validation](docs/validation.md) and [upgrade progress](docs/PROGRESS.md) for the actual checks, measurements and limitations.
+
+## Troubleshooting
+
+| Symptom | Action |
+| --- | --- |
+| Missing model/readiness check | Verify the default weights/cache or pass the corresponding local paths. Run the offline SegFormer diagnostic and restart the dashboard after adding assets. |
+| CUDA unavailable or native torchvision import fails | Run the inference environment checker; confirm the driver and matching Python/OS/CUDA wheels. Use `--device cpu` when CUDA is unavailable. Reinstall only incompatible packages with the guarded setup. |
+| Wrong torch version after sync | Use the guarded sync command, verify the local wheels, and run application commands with `--no-sync`. |
+| Video cannot be opened, FPS unavailable, or encoder error | Verify the file path and supported OpenCV decoder. Use `--format avi` if WebM export is unavailable, or omit `--export`. Browser playback uses WebM; AVI remains downloadable. |
+| Dashboard port occupied | Use `--port 8766` and open the printed loopback address. |
+| Preview errors on Windows | The current preview is a bounded in-memory JPEG, eliminating the old `preview-next.jpg` replacement race. Refresh the browser or restart the local service after any failure. A preview encoding failure is reported while analysis continues. |
+| No confirmed people/clothing | Try a longer clip with sufficiently visible people and valid crops; confirmation requires repeated valid tracked observations. Check `fashion.enabled` and model readiness. |
+| Low throughput or high latency | Use CUDA when compatible, lower output width or detector image size, shorten the frame limit, and use the benchmark to identify bottlenecks. First fashion inference may load the model lazily. |
+| Display unavailable | Use `--headless`; a live CLI requires native OpenCV GUI support. |
+| Output directory already contains files | Use an independent empty session directory or a parent directory through the CLI; the shared runner refuses nonempty session destinations. |
+
+## Limitations and privacy
+
+This is a local video-analysis research and engineering workspace. Confirmation and appearance association are heuristic; lost tracks can create new anonymous IDs. Real-world accuracy, long-term tracking under occlusion, color quality across lighting and prolonged resource stability require authorized labeled moving-person footage and additional evaluation. The system uses FP32 inference, one clothing result per confirmed identity, constant-rate video assumptions and no preserved audio. Camera capture, periodic clothing refresh and production multi-user serving are outside the current implementation. Queues limit packet counts; actual RAM/VRAM depends on frame/crop sizes and models. Native inference must return for cooperative cancellation; abrupt shutdown or storage failure may leave partial outputs. Hosted CI was not executed in the final validation phase.
+
+Use authorized footage and private output locations. Keep image retention only as needed through dashboard options or `--metadata-only`. Embeddings are held in memory per session. The project excludes facial recognition, persistent cross-video person identification and demographic inference. The local server uses session/Host/Origin checks and approved artifacts; it is intended for loopback use. Never commit inputs, images, embeddings, weights, credentials, personal paths or generated outputs.
+
+## Contribution and Git workflow
+
+1. Read [AGENTS.md](AGENTS.md), [data contracts](docs/data_contract.md) and [module responsibilities](docs/module_responsibilities.md). Work from `develop` in a feature branch; the upgrade uses `feature/human-analytics-v2`.
+2. Keep changes scoped to the relevant owner, preserve shared contracts, use professional English and Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`). Contract changes require dedicated review and project leader approval.
+3. Run the tests, Ruff lint, and format checks above. Record validation results and limitations. Keep fakes under tests.
+4. Create a feature PR targeting `develop` through the established review and required CI workflow. `main` is the stable branch. Respect the [Git workflow](docs/git_workflow.md) and [repository permissions](docs/repository_permissions.md); avoid direct protected-branch pushes or policy bypasses. Push/merge only with the applicable authorization.
+
+The implementation and all nine upgrade phases are tracked in [UPGRADE_PLAN.md](docs/UPGRADE_PLAN.md) and [PROGRESS.md](docs/PROGRESS.md).
+
+## License
+
+This repository retains its [MIT license](LICENSE). Third-party libraries, checkpoint assets and datasets have independent terms; review the [model registry](docs/model_registry.md) before redistribution or deployment.

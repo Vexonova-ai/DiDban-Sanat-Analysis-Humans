@@ -104,7 +104,6 @@ precision metric. Reports include sample counts and limitations. Without ground 
 quality metrics are unavailable rather than fabricated. No automatic association,
 tracking, neural inference, or full application pipeline is implemented here.
 
-Run `uv run --no-sync pytest tests/unit/storage -v`. Tests round-trip real PNG and
+Run `uv run --no-sync pytest -o addopts= tests/unit/storage -v`. Tests round-trip real PNG and
 JSONL files and exchange synthetic contracts through rendering/storage/evaluation.
-Full application evaluation on authorized manually labeled video remains pending the
-other engineering modules and their integration.
+Phase 7 verified real-model session exports; labeled moving-person accuracy remains unverified.

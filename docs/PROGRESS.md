@@ -12,7 +12,7 @@
 | 5 - Fashion analysis and structured results | Completed |
 | 6 - Dashboard redesign and optimization | Completed |
 | 7 - Testing and integration | Completed |
-| 8 - README and documentation | Awaiting authorization |
+| 8 - README and documentation | Completed |
 
 The detailed findings, phase scope and exit criteria are in [UPGRADE_PLAN.md](UPGRADE_PLAN.md).
 
@@ -1019,3 +1019,71 @@ Phase 8 - README and documentation. Await authorization.
 Phase 7 implementation commit `4eb9ed1f457d3fc94f3c1317600e2350694f26f8`
 (`fix(integration): isolate sessions and harden cancellation and exports`). A subsequent
 progress-only commit records this reference. Both commits are local.
+
+## Phase 8 checkpoint - README and documentation
+
+### Completed work
+
+- Rewrote the README as the user and developer guide for the implemented local system,
+  including the three-stage architecture, Windows/uv and guarded PyTorch setup,
+  model acquisition and pinned cache, dashboard, CLI, export, benchmark, runtime YAML,
+  output formats, performance semantics, tests, troubleshooting, privacy and contribution.
+- Updated companion documentation to remove obsolete bootstrap and future-implementation
+  descriptions, correct the lightweight dependency group and focused test commands,
+  document implemented ownership/model provenance, and distinguish historical validation
+  from the final upgrade results.
+- Preserved all Phase 7 runtime functionality and dependency versions. Phase 8 is documentation only.
+
+### Modified files
+
+- `README.md`, `docs/architecture.md`, `docs/data_contract.md`, `docs/detection.md`
+- `docs/development_guide.md`, `docs/fashion.md`, `docs/git_workflow.md`, `docs/model_registry.md`
+- `docs/module_responsibilities.md`, `docs/storage.md`, `docs/tracking.md`, `docs/validation.md`
+- `docs/PROGRESS.md`
+
+### Validation commands and actual results
+
+| Check | Actual result |
+| --- | --- |
+| Dashboard, standalone CLI, benchmark, legacy tracking and fashion diagnostic `--help` | Passed; README application flags matched the actual command help. Defaults and supported YAML keys checked against runtime source. |
+| Local Markdown file links in the README and companion guides | Passed. |
+| `uv sync --locked --extra inference --inexact --no-install-package torch --no-install-package torchvision --dry-run --offline` | Would make no changes to the existing inference environment. |
+| `UV_PROJECT_ENVIRONMENT=.venv-ci` with `uv sync --locked --group vision-tests --dry-run --offline` | Would make no changes to the existing lightweight environment. |
+| `uv run --no-sync python scripts/check_environment.py --inference` | Python 3.12.16, torch 2.9.0+cu128, torchvision 0.24.0+cu128 verified; CPU and CUDA native torchvision operations and CUDA tensors passed. |
+| Lightweight `uv run --no-sync python scripts/check_environment.py` | Passed. |
+| `uv run --no-sync python -m scripts.check_fashion --device auto --offline --revision 584abc1e1d260e23c0fc627c5217a09b2b461046` | Completed actual cached pretrained inference on the diagnostic synthetic drawing. |
+| `uv run --no-sync pytest -q` | 551 passed, 4 opt-in skips in 34.29 seconds; 100% measured `src.core` coverage. |
+| Same command in `.venv-ci` | 508 passed, 5 skips in 22.77 seconds; 100% measured `src.core` coverage. |
+| Ruff lint and format checks in both environments | Passed; 102 files already formatted. |
+| `git diff --check` | Passed after correcting the README trailing blank line. |
+
+Fresh installations, remote downloads, hosted CI and external Git operations were not
+performed. Installed commands and flags were inspected, dependency synchronization was
+dry-run only, and the documented runtime examples use the same validated entry points
+as Phase 7. Placeholder video paths and user-specific wheel locations must be supplied by
+the operator. Phase 7 separately executed all four opt-in pretrained tests successfully.
+
+### Final project status and remaining issues
+
+All nine roadmap phases are complete on the local upgrade branch. The system provides
+pretrained person detection, anonymous ByteTrack/OSNet tracking and confirmation, clothing
+parsing and color/coverage statistics, bounded threaded and sequential execution, session
+exports with retention controls, responsive dashboard, standalone CLI, and benchmark
+instrumentation. The final implementation was validated locally on Windows with real CPU
+and CUDA model execution, generated sample videos, and synthetic/integration tests.
+
+Real-world identity stability, garment/color accuracy and long-duration resource behavior
+still require authorized moving-person footage, ground truth and further evaluation.
+Periodic fashion refresh, FP16 qualification, live camera ingestion, preserved audio and
+production multi-user operation are outside the current implementation. Native inference
+cancellation remains cooperative; abrupt storage or process failure may leave partial
+artifacts. Hosted CI and branch integration remain separate review steps.
+
+### Next phase
+
+The authorized upgrade is complete. Further work and repository integration require a new
+instruction and the established contribution workflow.
+
+### Commit reference
+
+The Phase 8 documentation commit hash will be recorded following successful validation.

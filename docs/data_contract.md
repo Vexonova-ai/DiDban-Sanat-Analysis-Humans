@@ -2,7 +2,7 @@
 
 The source of truth is `src/core/schemas.py`; interfaces are in `src/core/interfaces.py`.
 These are passive dataclasses. Annotations do not validate, freeze, copy, or serialize
-data. Producers must enforce conventions in future implementations.
+data. The implemented producers and consumers enforce conventions at their module boundaries.
 
 | Contract | Meaning |
 | --- | --- |

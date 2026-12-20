@@ -12,8 +12,8 @@ automatically downloads weights. Inject a model for isolated tests. YOLO receive
 person class 0, configured confidence and image size, and a copy of the input image.
 Floating boxes are rounded outward and clipped before independent crops are produced.
 
-Run `uv run --no-sync pytest tests/unit/detection -v`. CI installs the lightweight
+Run `uv run --no-sync pytest -o addopts= tests/unit/detection -v`. CI installs the lightweight
 vision-tests group for codec tests; it does not install torch or run neural inference.
 The synthetic three-frame video verifies decoding and ordering, not detection accuracy.
-Real checkpoint/video acceptance remains pending authorized local assets. No tracking,
+Phase 7 verified real YOLO inference on generated sample videos; labeled moving-person accuracy remains unverified. No tracking,
 buffering, worker orchestration or application entry point is supplied by this module.

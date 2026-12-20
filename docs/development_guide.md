@@ -17,7 +17,7 @@ inference extra using public sources. Locking metadata does not install torch.
 ## Infrastructure-only environment
 
 ```powershell
-uv sync --locked
+uv sync --locked --group vision-tests
 uv run --no-sync python scripts/check_environment.py
 uv run --no-sync pytest -v
 uv run --no-sync ruff check .
@@ -65,8 +65,7 @@ after synchronization. See [uv synchronization semantics](https://docs.astral.sh
 
 The checker imports torch/torchvision only with `--inference`, reports versions,
 tests a synthetic native torchvision operation, and exercises CUDA when available.
-It does not load pretrained models. Tests cover contracts and canned responses, not
-accuracy. Core coverage does not measure future features. Fix formatting using
+It does not load pretrained models. Tests cover the implemented modules and pipeline with synthetic fixtures and opt-in pretrained tests. The core-only coverage gate measures shared contracts. Fix formatting using
 `uv run --no-sync ruff format .` and rerun all three validation commands before PRs.
 
 Dependency changes require justification and lock updates. ByteTrack and OSNet package

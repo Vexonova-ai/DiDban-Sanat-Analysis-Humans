@@ -2,8 +2,7 @@
 
 Shared contracts are in src/core. All engineers use synthetic tests first, respect
 BGR/original-frame conventions, avoid import-time model downloads, and coordinate
-breaking changes through a dedicated approved PR. Feature files below are future
-targets, not Phase 0 implementations. Branches are reserved, not pre-created.
+breaking changes through a dedicated approved PR. The ownership boundaries below apply to the implemented modules and future maintenance.
 
 ## Role 01 - Person Detection
 
@@ -58,14 +57,12 @@ targets, not Phase 0 implementations. Branches are reserved, not pre-created.
 
 ## Role 04 - Pipeline and Integration
 
-- Branch: feature/pipeline. Ownership: src/pipeline/ and future application entry point.
-- Files/classes: workers.py / DetectionWorker, TrackingWorker, FashionWorker;
-  pipeline_manager.py / PipelineManager. Own future main.py.
+- Branch: feature/pipeline. Ownership: src/pipeline/ and scripts/ application entry points.
+- Files/classes: workers.py (staged_frames and sequential_frames), video_runner.py / VideoRunner, dashboard.py, live_display.py, preview.py, profiling.py and benchmark.py.
 - Input: configuration/video plus injected feature implementations. Output: coordinated
   contract delivery, results, lifecycle status and propagated failures.
 - Dependencies: Roles 01-03 ABCs and Role 05 storage API; agree reset and error protocols.
-- Implement a validated sequential application first, then three application workers
-  and two bounded queues. Include backpressure, ordering, shutdown and resource cleanup.
+- Maintain both shared sequential and three-worker threaded execution with two bounded queues, including backpressure, ordering, shutdown and resource cleanup.
 - Tests: deterministic sequential integration, empty video, worker exceptions, full queues,
   cancellation, end-of-stream, reset and shutdown without deadlocks or lost failures.
 - Acceptance: ordered, memory-conscious processing and evidence of safe lifecycle behavior.

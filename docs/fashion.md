@@ -77,8 +77,8 @@ writes input, masks, overlay and JSON measurements under ignored outputs/. The f
 call includes loading time; the second records warm inference with CUDA synchronization.
 
 ```powershell
-uv run --no-sync python -m scripts.check_fashion --device cpu
-uv run --no-sync python -m scripts.check_fashion --device cuda --offline
+uv run --no-sync python -m scripts.check_fashion --device cpu --revision 584abc1e1d260e23c0fc627c5217a09b2b461046
+uv run --no-sync python -m scripts.check_fashion --device cuda --offline --revision 584abc1e1d260e23c0fc627c5217a09b2b461046
 ```
 
 Pass --model and --revision to select a verified checkpoint; --offline disables model

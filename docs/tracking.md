@@ -73,14 +73,14 @@ Preprocessing converts BGR to RGB, resizes to 256x128, applies ImageNet channel
 normalization, runs eval/inference mode, then returns a finite unit embedding.
 Weights load once per instance. Do not commit weights, videos or embeddings.
 
-## Validation and later video run
+## Validation and video run
 
 ```powershell
 uv run --no-sync pytest -q
 uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
 $env:REID_WEIGHTS_PATH = 'weights/osnet_x1_0_msmt17.pth'
-uv run --no-sync pytest -q tests/unit/tracking/test_reid_model.py -k real_osnet
+uv run --no-sync pytest -q -o addopts= tests/unit/tracking/test_reid_model.py -k real_osnet
 $env:RUN_PRETRAINED_INTEGRATION = '1'
 uv run --no-sync pytest -q tests/integration/test_pretrained_tracking.py -o addopts=
 uv run --no-sync python -m scripts.check_tracking authorized-video.mp4 --detector-weights weights/yolov8n.pt --reid-weights weights/osnet_x1_0_msmt17.pth
@@ -115,7 +115,4 @@ Its observed SHA-256 is
 This records the downloaded artifact, not an independently published checksum.
 Pretrained weights remain local and ignored by Git. The tests emitted upstream
 warnings about optional Cython evaluation and the legacy SegFormer reduce_labels
-setting; both inference checks completed. A real people-video run has not been
-performed, so identity stability and parsing accuracy on deployment video remain
-unmeasured. Local detector weights and an authorized video are still needed for
-the video command.
+setting; both inference checks completed. Phase 7 subsequently verified real YOLO, OSNet and SegFormer on generated sample-video sequences. Identity stability and parsing accuracy on labeled moving-person footage remain unmeasured. See [the final validation record](validation.md).
