@@ -96,6 +96,8 @@ sequential/threaded comparisons, use [the benchmark command](benchmark.md).
 | `--save-crops` / `--no-save-crops` | Override selected source crop retention. |
 | `--save-overlays` / `--no-save-overlays` | Override selected overlay retention. |
 | `--save-preview` / `--no-save-preview` | Override final archived preview retention. |
+| `--preview-max-side N` / `--preview-fps FPS` | Independent preview size and live publication cap. Headless CLI retains only the final JPEG when enabled. |
+| `--warmup-models` / `--no-warmup-models` | Enable or disable synthetic inference warm-up before the first compatible session. |
 
 The remaining stage settings follow [the runtime configuration guide](dashboard.md#runtime-configuration).
 The default confirmation count is 15 distinct valid observations. Local model files

@@ -50,3 +50,28 @@ def test_failed_encode_preserves_previous_snapshot(monkeypatch, failure):
 
     assert not store.publish(1, image)
     assert store.snapshot() is first
+
+
+def test_preview_interest_and_refresh_rate_use_monotonic_time(monkeypatch):
+    now = 100.0
+    monkeypatch.setattr("src.pipeline.preview.perf_counter", lambda: now)
+    store = PreviewStore(demand_driven=True)
+    assert not store.due(2)
+    store.request_preview()
+    assert store.due(2)
+    assert not store.due(2)
+    now += 0.5
+    assert store.due(2)
+    assert not store.due(0)
+    now += 3
+    assert not store.due(2)
+    store.request_preview()
+    assert store.due(2)
+
+
+def test_configured_preview_resolution_is_independent_of_output_width():
+    store = PreviewStore()
+    store.configure(320)
+    assert store.publish(0, np.zeros((720, 1280, 3), dtype=np.uint8))
+    decoded = cv2.imdecode(np.frombuffer(store.snapshot().jpeg, np.uint8), cv2.IMREAD_COLOR)
+    assert decoded.shape[:2] == (180, 320)

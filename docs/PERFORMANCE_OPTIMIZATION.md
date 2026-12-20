@@ -363,3 +363,281 @@ directory. The repository retains aggregate measurements only.
   were checked through actual native decoding.
 
 This video encoding optimization phase is complete at the local checkpoint.
+
+## Phase 2 - Dashboard and inference runtime optimization
+
+### Scope and measurement protocol
+
+Phase 2 investigates the supplied headless CUDA rate of 33.54 FPS, dashboard
+rate of 13.9 FPS with all retention disabled, warmed threaded benchmark
+rate of 45.41 FPS, and reported live-mode slowdown near frame 300.
+
+The original implementation is commit `83955c4`. The measurements use the
+authorized `data/video2.mp4` (2560 × 1440 at 30 FPS, 401 source frames).
+Except for the explicitly described warm-up, live and isolated tests, every
+comparison processed the first 300 frames with the same CUDA device,
+1280-pixel output width, detector size 640, confidence 0.1, OSNet, ByteTrack,
+15-frame confirmation, SegFormer and FP32 precision. Both bounded FIFOs
+retained capacity eight. Video export, masks, crops, overlays, final preview
+and upload retention were disabled.
+
+For both implementations, one runtime processed a 90-frame warm-up prefix
+before the measured warm trials. The actual loopback dashboard received the
+video through its HTTP upload route and used the shared runner. An HTTP
+client reproduced the visible browser's 500 ms incremental status polling
+and downloaded a JPEG only when its source frame changed. The idle dashboard
+variant made no such requests. A sampler-only headless trial used the
+existing one-second resource sampling interval. Two cold tests created new
+model runtimes in the same process, and the native OpenCV live test processed
+all 401 frames. Each run recorded stage service times, wall-clock throughput,
+queue wait/occupancy, completed frames, model reuse and memory use.
+Per-stage CUDA synchronization was disabled. The profiler synchronized the
+processing boundaries. Actual browser DOM rendering and input video playback
+cost were outside this HTTP client measurement.
+
+### Original and optimized measurements
+
+The first matched runs occurred under a relatively slow execution condition.
+The table gives measured processing and total runner rates. Warm headless
+and actively polled dashboard rows are means of two trials. The other rows
+are single diagnostic trials, including cold setup where applicable.
+
+| Variant | Original processing / total FPS | Optimized processing / total FPS | Original processing / total s | Optimized processing / total s |
+| --- | ---: | ---: | ---: | ---: |
+| Warm headless | 14.25 / 14.09 | 14.84 / 14.68 | 21.05 / 21.29 | 20.23 / 20.45 |
+| Warm dashboard, active polling | 13.56 / 13.41 | 14.67 / 14.48 | 22.13 / 22.38 | 20.51 / 20.77 |
+| Warm headless with resource sampler | 13.91 / 13.76 | 14.58 / 14.38 | 21.57 / 21.80 | 20.57 / 20.87 |
+| Warm dashboard, no consumer | 13.73 / 13.60 | 14.00 / 13.82 | 21.85 / 22.07 | 21.43 / 21.71 |
+| Cold headless | 13.36 / 12.92 | 18.37 / 16.50 | 22.46 / 23.22 | 16.33 / 18.18 |
+| Cold dashboard | 13.80 / 13.31 | 14.62 / 13.29 | 21.75 / 22.54 | 20.52 / 22.57 |
+| Live, 401 frames | 14.32 / 14.20 | 21.95 / 21.79 | 28.01 / 28.23 | 18.27 / 18.41 |
+
+Original warm headless trials measured 14.46 and 14.04 FPS. Original polled
+dashboard trials measured 13.33 and 13.79 FPS. Optimized warm headless trials
+measured 14.50 and 15.18 FPS. Optimized polled dashboard trials measured
+13.92 and 15.41 FPS. Their means improved 4.1% and 8.2% respectively. The
+original dashboard/headless difference was approximately 4.9%, much smaller
+than the difference between the supplied manual observations. Cold and
+live rates varied considerably, including changes in inference service
+times across runs. Their rate differences cannot be attributed solely to
+the code changes.
+
+A subsequent real shared benchmark with metadata-only output, 300 measured
+frames, a 90-frame warm-up and one sequential/threaded pair reached 37.19
+sequential and 47.97 threaded processing FPS (1.290×). Its comparison was
+eligible with identical workloads. The threaded detection, tracking and
+fashion service means were 14.71 ms, 9.99 ms and 66.24 ms respectively.
+The earlier 45.41 FPS threaded benchmark observation is consistent with
+this faster execution condition.
+
+To check the dashboard comparison under these conditions, the original
+commit was extracted into a local ignored directory and run again using
+the same installed environment, original source, model settings and
+resource clock monitor. The optimized runtime was then run with the
+variant order reversed. Each runtime had a 90-frame warm-up before the
+following additional single-trial measurements:
+
+| Variant | Processing FPS | Total FPS | Processing s | Total s | Render calls / s | JPEG calls / s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original headless | 47.61 | 46.54 | 6.30 | 6.45 | 300 / 1.310 | 0 / 0.000 |
+| Original dashboard | 46.80 | 45.65 | 6.41 | 6.57 | 300 / 1.263 | 62 / 0.303 |
+| Optimized headless | 47.87 | 46.91 | 6.27 | 6.40 | 0 / 0.000 | 0 / 0.000 |
+| Optimized dashboard, 960 px at 2 FPS | 48.97 | 47.73 | 6.13 | 6.29 | 11 / 0.031 | 11 / 0.112 |
+| Optimized dashboard, 640 px at 2 FPS | 48.13 | 46.87 | 6.23 | 6.40 | 11 / 0.033 | 11 / 0.045 |
+
+The original dashboard already approached the original headless rate when
+both were tested in the same faster conditions. The optimized dashboard
+improved 4.7% relative to the original dashboard in this additional pair,
+with a much smaller rendering and preview workload. A single pair is
+limited evidence for throughput differences within the faster regime.
+In both the original and optimized implementations, matched dashboard and
+headless results were much closer than comparisons between the slow and
+fast execution conditions.
+
+The additional trials sampled NVIDIA graphics clocks from 855 to 2490 MHz,
+predominantly P0 during processing, with occasional P4/P5 transition samples.
+The active Windows power scheme was Balanced. The earlier trials lacked
+clock samples, so the cause of the absolute-rate variation is unresolved.
+No power setting or device configuration was changed. The large cross-run
+variance is evident in the measured detection/decode and tracking service
+times even with identical analysis settings.
+
+### Overhead findings and changes
+
+| Area | Measured evidence and decision |
+| --- | --- |
+| Rendering and repeated copies | Original slow warm headless rendered all 300 frames, spending 3.251 s in render service despite disabled visual outputs. An original full-resolution BGR frame is 11,059,200 bytes. An isolated copy of that geometry averaged 1.83 ms. The optimized runner renders only for export, native display, due JPEG publication or the final retained JPEG. It preserves independent model-input and crop ownership where required. No-consumer, non-retaining headless/dashboard runs made zero render calls. |
+| Preview generation and resizing | Original active dashboard encoded 62 JPEGs in each slow trial (1.274 s average preview service), including publications between browser downloads. Optimized active dashboard encoded 23 and 22 JPEGs (0.867 s mean total service), and the idle dashboard encoded zero. The JPEG receives the original rendered image, so preview sizing is independent of the export/display resize. At 960 pixels, direct area resampling of the full-resolution image costs more per JPEG than resampling the previously resized output, while demand and cadence reduce the total work. The isolated 960- and 640-pixel JPEG tests averaged 9.46 and 3.62 ms, with 86,286 and 45,840 mean encoded bytes. The fast 640-pixel dashboard trial spent 45 ms in preview encoding versus 112 ms for 960 pixels. |
+| HTTP and browser polling | Slow original active trials made 45/44 status and 28/30 preview requests. Optimized trials made 43/39 status and 23/22 preview requests. Original status request means were 7.27/6.28 ms and optimized means were 8.37/7.08 ms. Original JPEG response means were 7.32/6.75 ms and optimized means were 6.92/6.06 ms. HTTP transfers occur on request threads, using immutable encoded snapshots. A three-second preview-interest lease gates new publications while the analysis tab is visible and needed. |
+| Progress and serialization | Progress remained at first frame, every fifth frame and confirmation boundaries, protecting existing progress/cancellation behavior. Its measured dashboard service total was approximately 5 ms per 300-frame slow trial. Incremental gallery reads were already supported. Snapshot references are captured under the manager lock and detached/serialized outside it, reducing the duration of lock ownership. An isolated 500-iteration measurement on the six-person report measured 37,006-byte full JSON, 0.666 ms deep copy and 0.244 ms JSON serialization. An incremental status-shaped payload measured 4,483 bytes, 0.072 ms copy and 0.027 ms serialization. These small session measurements do not identify serialization as a dominant bottleneck. |
+| Resource monitoring | The one-second sampler-only headless variant originally reached 13.91 FPS versus 14.25 FPS mean headless. Variation between runs prevents assigning this difference wholly to monitoring. The sampler itself ran outside the analysis pipeline. The optimized dashboard samples every two seconds by default, configurable via YAML. Measured sampling-service means were about 74–95 ms, including the subprocess and host sampling. The faster dashboard trials each recorded four samples. |
+| Disk operations | Real upload requests took 42–78 ms in the slow comparisons outside runner wall time. All measured image and video retention was disabled. Six metadata storage calls averaged roughly 5 ms each in warm slow trials, and original/optimized finalization was about 0.1–0.2 s. The session JSON/CSV/ZIP remain available. No live JPEG is written to disk. |
+| Model initialization and placement | Ultralytics 8.4.220 creates a separate fused predictor from the CPU checkpoint. Inspecting only the checkpoint gave a misleading CPU device report. Active predictor parameters, OSNet and SegFormer parameters were verified on `cuda:0` with FP32 in both old and new fast-regime runs. Model load and synthetic warm-up are reported separately from frame processing. |
+
+The new preview settings are `pipeline.preview_max_side` (default 960,
+160–1920 pixels) and `pipeline.preview_fps` (default 2, 0–10 FPS).
+The dashboard exposes them in its existing controls and requests interest
+only while its analysis view is visible. A zero rate disables live preview.
+A final JPEG is generated from the last processed frame when retention is
+enabled, independently of live rate and demand. Live image bytes remain
+latest-only and bounded by 2 MiB. A slow HTTP reader retains its immutable
+snapshot and never holds the publisher lock while transmitting it. No
+analysis frames are skipped by the preview policy.
+
+The optimized slow, idle and headless trials increased consumer waits on
+the tracking FIFO because work no longer accumulated in rendering. For
+example, in the first warm polled pair, outgoing queue consumer-wait time
+increased from 15.91 to 18.53 s, while mean queue depth fell from 0.66 to
+0.29 packets. The detector/decode stage remained the main throughput
+constraint. Original slow dashboard decode/detection averaged 15.56/58.86
+ms in trial 1, with outgoing queue full only about 2% of observed time.
+The queue capacity remains eight.
+
+### Model lifecycle and resource bounds
+
+The shared runner already cached compatible inference objects. Phase 2
+adds configurable synthetic warm-up for a new runtime and retains one
+compatible model set, preserving the cache when the next session has
+matching effective device, weights and model settings. Warm-up exercises
+the detector at source geometry, OSNet on its configured input geometry
+and SegFormer on an artificial crop. It creates no tracking observations
+or session results. Each session still creates independent tracker,
+identity manager and confirmation buffer instances. After a run, the
+YOLO predictor releases its last batch, dataset, results and plotted-image
+references, while the initialized inference network remains reusable.
+Failed warm-up invalidates the cache. Warm-up may be disabled using
+`pipeline.warmup_models: false` or `--no-warmup-models`.
+
+The first original slow 90-frame warm-up had 6.02 s of startup and 13.02 s
+processing, including lazy fashion initialization. Its total was 19.23 s.
+The optimized run recorded 3.66 s of model loading and 5.77 s of synthetic
+warm-up within 10.26 s startup, 6.99 s processing and 17.35 s total.
+In the additional fast trials, the original/optimized warm-up sessions
+took 6.62/6.24 s in total, respectively. Their processing times were
+3.64/1.97 s. Subsequent compatible runs reported zero model load and
+warm-up time. These measurements separate startup relocation from total
+time savings. Warm-up introduces an up-front cost for a video that never
+confirms a person.
+
+After the warm-up and the first shape variations, sampled PyTorch
+allocated memory was approximately 226.4 MiB across the repeated optimized
+slow sessions, with reserved memory stable at 786 MiB. End-of-run process
+RSS ranged from about 1487 to 1531 MiB across the warm optimized trials.
+Original allocated memory similarly stabilized near 226.4 MiB and reserved
+memory near 768 MiB. These observations cover the measured short repeat
+sessions only. PyTorch retains its allocator cache for compatible sessions.
+The standalone CLI now uses aggregate profiling with real counts, totals
+and means, avoiding growing per-frame timing and queue sample lists on
+unlimited-length CLI runs. The dashboard and benchmark retain detailed
+profiles for their bounded frame-limit workloads.
+
+### Transformers processor and separate FP16 experiments
+
+Installed Transformers 4.57.6 supports both `SegformerImageProcessor` and
+`SegformerImageProcessorFast` for the pinned model. Six exact selected
+source crops from the representative video were re-extracted from their
+original frame coordinates. Each fashion candidate processed them three
+times after an initial warm-up. Mask comparisons use the existing FP32
+slow processor prediction as the reference, with pixel agreement and
+per-class intersection-over-union on the crop-sized output.
+
+| Fashion candidate | Mean service ms | Mean pixel agreement | Mean class IoU per crop (averaged) | Minimum class IoU |
+| --- | ---: | ---: | ---: | ---: |
+| FP32, slow processor | 104.09 | Reference | Reference | Reference |
+| FP32, fast processor | 87.44 | 99.9946% | 0.99926 | 0.98214 |
+| FP16, slow processor | 103.88 | 99.9849% | 0.99840 | 0.98214 |
+
+Both candidates retained the same label sets on all six crops, but
+produced small pixel-level mask and attribute differences on every crop.
+The fast processor changed normalized input tensor values by mean absolute
+errors from approximately 0.0000015 to 0.0000163, with maximum error 0.01751.
+The fast processor provided an isolated fashion service-time improvement.
+On this six-person clip the impact on whole-video throughput is small.
+The project explicitly selects `use_fast=False` to preserve the qualified
+slow masks and avoid the implicit-default Transformers warning. The
+checkpoint's separate unused `reduce_labels` configuration warning remains.
+
+FP16 was evaluated independently for all three models:
+
+| Model | Actual evidence | Decision |
+| --- | --- | --- |
+| YOLOv8n | Active CUDA predictor confirmed FP32 and FP16 parameter dtypes. On 16 predecoded frames, average detector call time was 12.80 ms FP32 and 11.53 ms FP16. FP32 internal preprocess/inference/postprocess means were 1.02/5.55/3.11 ms, and FP16 means 1.10/5.90/1.68 ms. Detection counts agreed on all 16 frames, while no frame had an identical ordered bounding-box list. A full warmed 300-frame FP16-detector trial used the same six identities, 1617 tracked observations and confirmation source frames, with differences in the complete crop/garment result signature. Throughput was 14.08 FPS in the slow regime. | Retain FP32. The numerical coordinates changed and the full pipeline exhibited no measurable gain over the matched slow FP32 headless mean. |
+| OSNet | On the six source crops, isolated FP32/FP16 embedding service means were 52.99/61.37 ms. Minimum matching cosine similarity was 0.999911 and maximum pairwise similarity delta was 0.003049. A 300-frame trial with only OSNet converted to FP16 matched the original full workload and garment result signature, at 13.25 FPS. | Retain FP32, which was faster in these measurements. |
+| SegFormer | Actual FP16 model and input tensors produced valid masks but changed some pixels and attributes, with the isolated results above. Mean service time was similar to FP32. | Retain FP32 pending broader segmentation qualification. |
+
+These are relative numerical/behavioral comparisons against FP32 on one
+unlabeled video. They establish compatibility and observed differences, while
+tracking and fashion accuracy against ground truth remain open. No lower
+precision or fast preprocessing was enabled in the production pipeline.
+
+The original local OpenCV thread setting after importing Ultralytics was
+one, despite OpenCV reporting 16 threads before the inference imports.
+Controlled 120-frame native thread-count trials at one, two and four threads
+remained in the same slow throughput range (approximately 12.90–14.28 FPS).
+The runtime retained the existing native thread configuration.
+
+### Live mode around frame 300
+
+The full native OpenCV runs completed and displayed all 401 frames. Their
+processing rates over frames 1–100, 101–200, 201–300 and 301–400 were
+12.02/14.31/15.08/16.60 FPS originally and 14.57/31.86/21.34/28.18 FPS
+after the changes. The reported sudden decline after frame 300 was absent
+in both reproductions. Original mean display-wait time was about 40 ms
+per presentation, including 40.20 ms over frames 301–400. The optimized
+run averaged 28.14 ms for that window. The faster run's outgoing queue
+was full about 47% of the observation time, consistent with the native
+display's deliberate one-frame acknowledgement backpressure. Inference
+speed varied substantially between runs. The GUI pacing, frame-order
+semantics and queue capacity are preserved.
+
+### Validation and integrity
+
+Across 21 full 300-frame FP32 sessions in the initial and additional matched
+measurements, the workload and complete confirmation/category/attribute
+signature (excluding session identifiers) was identical. All completed
+300 decoded/detected/tracked/processed frames with 1617 observations, six
+confirmed identities, zero skipped or abandoned analysis frames, valid
+archive CRCs and zero retained JPEG/PNG/video members when retention was off.
+The benchmark pair also completed matched valid workloads.
+
+| Validation | Actual result |
+| --- | --- |
+| Initial focused preview/configuration/dashboard/fashion/integration suite | 122 passed, two failed because the first snapshot refactor omitted its return for an older job without an active preview. Corrected the return path before full validation. |
+| Full inference suite with optional standalone FFmpeg and NVENC paths | 585 passed, 4 skipped in 19.76 s. The remaining skips are existing opt-in pretrained tests. |
+| Full lightweight suite | 539 passed, 8 skipped in 16.73 s. Both environments passed 100% measured core coverage. |
+| Real standalone CLI on CUDA with NVENC MP4, 30 frames, 1280 × 720 output, preview side 640 and live rate zero | Completed and verified 30 frames at 30 playback FPS. The archived final JPEG decoded to 640 × 360 from source frame 29. All three active inference networks reported CUDA and FP32. Processing 0.99 s, startup 5.68 s including 1.63 s model load and 1.68 s warm-up, finalization 0.24 s, CLI end-to-end 6.91 s. |
+| Real shared benchmark with 90-frame warm-up and 300 measured frames per mode, one pair, metadata only | Completed, eligible comparison. Sequential 37.19 FPS and threaded 47.97 FPS, both active CUDA FP32. |
+| Ruff lint/format in both profiles, CLI/benchmark help, dashboard JavaScript syntax, Git diff validation | Passed. 105 Python files formatted. |
+
+Added deterministic regression coverage for preview leases, wall-clock
+cadence, independent JPEG dimensions, consumer-free rendering, final
+retention at zero live rate, preview interest requested during analysis,
+status interest validation, one-time compatible warm-up, warm-up failure
+cleanup, active predictor placement and aggregate CLI profiling. Existing
+tests continue to exercise slow HTTP readers, job isolation, cancellation
+and output integrity.
+
+Raw diagnostics and generated session outputs stay in the ignored
+`outputs/runtime-optimization/` directory. The cross-condition original
+implementation was extracted locally using Git archive and used the
+existing environment. No working dependencies or checkpoints were replaced.
+
+### Remaining limitations and checkpoint
+
+Matched dashboard versus headless comparisons establish a relatively small
+dashboard throughput difference under the same runtime conditions. Preview
+and rendering workloads decreased substantially. Large rate variations
+between the slow and fast execution conditions require further host/device
+investigation under controlled power, temperature and background-load
+measurements. The earlier 33.54 FPS headless observation is within the
+range of rates seen during this phase, while its specific conditions and
+the cause of the manual dashboard gap remain unknown.
+
+The short repeated sessions support bounded model reuse and latest-only
+image storage. Extended soak tests, broader labeled model-precision
+qualification and actual browser DOM/rendering performance remain open.
+Dashboard session metadata remains proportional to the retained job history.
+Cooperative cancellation continues to wait for active native operations.
+
+Phase 2 is complete at the local checkpoint. Await authorization before any
+further optimization phase.

@@ -8,7 +8,7 @@ A local, modular computer vision system for detecting people in video, tracking 
 - ByteTrack tracking, optional OSNet appearance association, and anonymous IDs scoped to one video.
 - Configurable confirmation after 15 distinct valid observations by default; the best valid source crop is selected automatically.
 - SegFormer B2 human parsing, category masks, crop-area coverage, presence flags, approximate dominant garment colors, and aggregate clothing statistics.
-- Ordered three-worker processing with bounded queues and backpressure, a sequential comparison mode, reusable model runtime, CPU/CUDA selection, and cooperative cancellation.
+- Ordered three-worker processing with bounded queues and backpressure, a sequential comparison mode, reusable and optionally warmed model runtime, CPU/CUDA selection, and cooperative cancellation.
 - Dark responsive dashboard with uploads, latest-frame JPEG preview, progress, model readiness, person gallery, clothing analytics, queue and host resource monitoring, and artifact downloads.
 - Headless or live OpenCV processing, optional annotated WebM/AVI/MP4 export, runtime encoder probing, and configurable image retention.
 - JSON, CSV, JSONL, lossless masks and session ZIP exports with source-frame provenance.
@@ -168,7 +168,7 @@ uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --dev
 uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --no-reid --no-fashion
 ```
 
-Space pauses/resumes live presentation; Q, Esc, window close or Ctrl+C requests cancellation. Headless runs print progress. Processed frames are rendered with person/track IDs; masks appear on their matching source frame. Output playback uses source FPS without audio. CLI exit codes are 0 (completion), 130 (cancellation), 2 (invalid arguments/settings), and 1 (runtime failure).
+Space pauses/resumes live presentation; Q, Esc, window close or Ctrl+C requests cancellation. Headless runs print progress and aggregate stage timings. Annotated output frames carry person/track IDs and masks on their matching source frame. Rendering is performed for the visual outputs that need it. Output playback uses source FPS without audio. CLI exit codes are 0 (completion), 130 (cancellation), 2 (invalid arguments/settings), and 1 (runtime failure).
 
 ### CLI arguments
 
@@ -197,6 +197,8 @@ Space pauses/resumes live presentation; Q, Esc, window close or Ctrl+C requests 
 | `--save-crops`, `--no-save-crops` | Selected source JPEG retention |
 | `--save-overlays`, `--no-save-overlays` | Segmentation overlay JPEG retention |
 | `--save-preview`, `--no-save-preview` | Final preview retention |
+| `--preview-max-side N`, `--preview-fps FPS` | Independent JPEG resolution and live publication limit (960 pixels and 2 FPS by default, 0 FPS disables live publications) |
+| `--warmup-models`, `--no-warmup-models` | Synthetic inference warm-up for a newly loaded compatible runtime (enabled by default) |
 | `--metadata-only` | Override all image and video retention options to preserve metadata only |
 | `--help` | Display actual argument choices |
 
@@ -236,6 +238,9 @@ Edit `configs/pipeline.yaml` or supply `--config`. The runner validates supporte
 | `fashion.enabled` | true | Parse each confirmed identity once |
 | `pipeline.workers`, `pipeline.queue_size` | 3, 8 | Fixed threaded worker count and bounded FIFO capacity |
 | `pipeline.execution_mode` | threaded | Threaded or sequential processing |
+| `pipeline.preview_max_side`, `preview_fps` | 960, 2.0 | Demand-driven JPEG size and publication rate |
+| `pipeline.resource_sample_interval` | 2.0 | Dashboard resource-monitor sampling interval in seconds |
+| `pipeline.warmup_models` | true | Warm newly initialized inference models before analysis |
 | `storage.save_masks`, `save_crops`, `save_overlays`, `save_preview`, `save_video` | true | Default retained artifacts; CLI export defaults independently to off |
 | `storage.video_format`, `storage.video_encoder` | webm, auto | Container and encoder preference |
 | `storage.ffmpeg_path` | null | Optional local standalone FFmpeg executable |

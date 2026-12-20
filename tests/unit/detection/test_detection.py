@@ -67,6 +67,23 @@ def test_detector_transfers_the_complete_box_batch_before_iterating():
     assert not np.shares_memory(detections[0].crop, frame.image)
 
 
+def test_runtime_info_uses_active_predictor_instead_of_cpu_checkpoint():
+    checkpoint = SimpleNamespace(parameters=lambda: iter([SimpleNamespace(device="cpu")]))
+    network = SimpleNamespace(
+        parameters=lambda: iter([SimpleNamespace(device="cuda:0", dtype="torch.float32")])
+    )
+    model = SimpleNamespace(
+        model=checkpoint, predictor=SimpleNamespace(model=SimpleNamespace(model=network))
+    )
+    detector = PersonDetector(model=model)
+    detector._owns_model = True
+    assert detector.runtime_info() == {
+        "device": "cuda:0",
+        "dtype": "torch.float32",
+        "checkpoint_device": "cpu",
+    }
+
+
 def test_missing_weights(tmp_path: Path) -> None:
     with pytest.raises(ModelLoadError):
         PersonDetector(tmp_path / "missing.pt")

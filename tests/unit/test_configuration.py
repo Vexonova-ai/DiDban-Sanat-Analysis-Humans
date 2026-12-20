@@ -34,7 +34,15 @@ def test_configuration_defaults() -> None:
             "min_sharpness": 0.0,
         },
         "fashion": {"model": "mattmdjaga/segformer_b2_clothes", "device": "auto", "enabled": True},
-        "pipeline": {"workers": 3, "queue_size": 8, "execution_mode": "threaded"},
+        "pipeline": {
+            "workers": 3,
+            "queue_size": 8,
+            "execution_mode": "threaded",
+            "preview_max_side": 960,
+            "preview_fps": 2.0,
+            "resource_sample_interval": 2.0,
+            "warmup_models": True,
+        },
         "storage": {
             "output_dir": "outputs/",
             "save_masks": True,
@@ -67,7 +75,14 @@ def test_yaml_overrides_runtime_settings(tmp_path):
                     "min_sharpness": 2.5,
                 },
                 "fashion": {"enabled": False},
-                "pipeline": {"queue_size": 2, "execution_mode": "sequential"},
+                "pipeline": {
+                    "queue_size": 2,
+                    "execution_mode": "sequential",
+                    "preview_max_side": 480,
+                    "preview_fps": 1.5,
+                    "resource_sample_interval": 3.0,
+                    "warmup_models": False,
+                },
                 "storage": {
                     "save_masks": False,
                     "save_crops": False,
@@ -106,6 +121,10 @@ def test_yaml_overrides_runtime_settings(tmp_path):
         video_encoder="software",
         ffmpeg_path="ffmpeg.exe",
         retain_uploads=False,
+        preview_max_side=480,
+        preview_fps=1.5,
+        resource_sample_interval=3.0,
+        warmup_models=False,
     )
 
 
@@ -126,6 +145,11 @@ def test_yaml_overrides_runtime_settings(tmp_path):
         {"use_reid": "false"},
         {"fashion_enabled": 0},
         {"execution_mode": "invalid"},
+        {"preview_max_side": 0},
+        {"preview_fps": -1},
+        {"preview_fps": float("nan")},
+        {"resource_sample_interval": 0},
+        {"warmup_models": "true"},
         {"video_format": "mkv"},
         {"video_encoder": "invalid"},
         {"video_encoder": "nvenc", "video_format": "webm"},

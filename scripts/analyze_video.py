@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import numpy as np
 
+from src.pipeline.profiling import RunProfiler
 from src.pipeline.video_runner import (
     FASHION_MODEL,
     FASHION_REVISION,
@@ -98,6 +99,16 @@ def build_parser(*, legacy: bool = False, benchmark: bool = False) -> argparse.A
     parser.add_argument("--buffer-ttl", type=float)
     parser.add_argument("--min-sharpness", type=float)
     parser.add_argument("--reid-refresh-frames", type=int)
+    parser.add_argument("--preview-max-side", type=int, help="Longest JPEG preview side in pixels")
+    parser.add_argument(
+        "--preview-fps", type=float, help="Maximum live preview publications per second"
+    )
+    parser.add_argument(
+        "--warmup-models",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Warm a newly loaded inference runtime on synthetic inputs before processing",
+    )
     parser.add_argument("--no-reid", action="store_true", help="Use ByteTrack-only session IDs")
     parser.add_argument("--no-fashion", action="store_true", help="Disable clothing inference")
     for name in ("masks", "crops", "overlays", "preview"):
@@ -127,6 +138,9 @@ def load_run_options(args: argparse.Namespace) -> tuple[ModelPaths, RunOptions]:
         "save_preview": args.save_preview,
         "video_encoder": args.encoder,
         "ffmpeg_path": args.ffmpeg_path,
+        "preview_max_side": args.preview_max_side,
+        "preview_fps": args.preview_fps,
+        "warmup_models": args.warmup_models,
     }
     options = replace(
         defaults,
@@ -178,6 +192,8 @@ def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
     root = args.output / f"{prefix}-{uuid4().hex}"
     runner = VideoRunner(models)
     cancel = Event()
+    # Keep aggregate service timings without retaining per-frame samples for long CLI runs.
+    profiler = RunProfiler(detailed=False)
     last_progress = -1.0
 
     def emit(values: dict) -> None:
@@ -189,6 +205,8 @@ def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
                 f"(source {values['input_fps']:.2f} FPS)",
                 flush=True,
             )
+        elif values.get("phase") == "Warming models":
+            print("Warming inference models", flush=True)
         elif "frames" in values and (last_progress < 0 or now - last_progress >= 1):
             print(
                 f"Processed {values['frames']}/{values.get('total') or '?'} frames | "
@@ -199,7 +217,9 @@ def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
             last_progress = now
 
     def process(frame_sink: Callable[[np.ndarray, dict], float | None] | None = None) -> dict:
-        return runner.run(args.video, root, options, emit, cancel, frame_sink=frame_sink)
+        return runner.run(
+            args.video, root, options, emit, cancel, frame_sink=frame_sink, profiler=profiler
+        )
 
     previous_handler = signal.signal(signal.SIGINT, lambda *_: cancel.set())
     started = perf_counter()
@@ -235,6 +255,22 @@ def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
             print(f"Encoder selection: {fallback}")
     total_seconds = perf_counter() - started
     print(f"End to end: {total_seconds:.2f} s | {report['frames'] / total_seconds:.2f} FPS")
+    profile = profiler.report()
+    timing = profile["timing_seconds"]
+    if timing["processing"] is not None:
+        print(
+            f"Startup {timing['startup']:.2f} s "
+            f"(model load {timing['model_load']:.2f} s, warm-up {timing['model_warmup']:.2f} s) | "
+            f"Finalization {timing['finalization']:.2f} s"
+        )
+        stages = profile["stage_seconds"]
+        print(
+            "Stage service time: "
+            + " | ".join(
+                f"{name} {stages[name]['total']:.2f} s"
+                for name in ("detection", "tracking", "fashion", "render", "preview", "encode")
+            )
+        )
     if report.get("display_fps") is not None:
         print(
             f"Display: {report['displayed_frames']} frames | "

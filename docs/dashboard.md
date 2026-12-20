@@ -106,6 +106,9 @@ for a run. Other stage settings come from the loaded configuration.
 | `fashion.enabled` | `true` | One fashion inference per confirmed identity; `false` disables clothing inference while leaving tracking and confirmation active. |
 | `pipeline.queue_size` | `8` | Maximum packets per FIFO in threaded mode. |
 | `pipeline.execution_mode` | `threaded` | Three overlapping stages or the same stages executed sequentially for comparison and diagnosis. |
+| `pipeline.preview_max_side` / `pipeline.preview_fps` | `960` / `2.0` | Longest preview side and maximum JPEG publication rate, independently configurable from export size and source FPS. A rate of zero disables live preview. |
+| `pipeline.resource_sample_interval` | `2.0` | Dashboard host/GPU sample interval in seconds. |
+| `pipeline.warmup_models` | `true` | Prepare a newly loaded compatible inference runtime with artificial inputs before processing frames. |
 | `storage.save_masks`, `save_crops`, `save_overlays`, `save_preview`, `save_video` | `true` | Independent retention switches for images and annotated video. |
 | `storage.video_format` / `storage.video_encoder` | `webm` / `auto` | Annotated video container and encoder preference. Set MP4 for runtime NVENC selection when supported. |
 | `storage.ffmpeg_path` | `null` | Optional standalone FFmpeg executable path, discovered on PATH by default. |
@@ -127,16 +130,23 @@ The archive excludes the original uploaded video. These are local private artifa
 ignored by Git. Enabled artifact types are retained until you remove them. Stop analysis
 before cleaning an active session. Model embeddings are never written to disk.
 
-Live preview uses a latest-only JPEG held in memory (at most 960 pixels on either side
-and 2 MiB of encoded data). The dashboard serves it through the existing authenticated
+Live preview uses a latest-only JPEG held in memory (960 pixels on the longest side
+by default and at most 2 MiB of encoded data). Preview size and publication rate are
+configurable in the existing analysis controls. The dashboard serves it through the existing authenticated
 `preview.jpg` artifact URL. Status includes `preview_frame`, the zero-based source frame
 of the last successful preview. The browser requests a new image only when that frame
 changes. A slow HTTP reader retains its immutable image while processing continues.
 If encoding fails, progress displays a warning and the previous preview remains available.
 The request uses the reported version, then reads the actual source frame from
 `X-Preview-Frame`. The browser makes at most one preview request at a time and skips
-preview downloads while viewing the original or when the tab is hidden. Status polling
-occurs every 500 ms during visible processing, every 2.5 seconds in a hidden tab, and
+preview downloads while viewing the original or when the tab is hidden. A visible
+analysis view renews a three-second preview-interest lease with `preview=1` on
+status requests. The backend renders and encodes a live preview only when that
+lease is active and the configured wall-clock publication interval has elapsed.
+A hidden or disconnected viewer stops renewing its lease and preview work ceases
+when the lease expires. All analysis frames continue through the ordered pipeline.
+Status polling occurs every 500 ms during visible processing, or at the shorter
+configured preview interval above 2 FPS, every 2.5 seconds in a hidden tab, and
 stops on terminal states. The incremental `gallery_from` query returns only new gallery
 records plus the current status. Refresh starts at offset zero. The original full status
 response remains available without the query.
@@ -144,10 +154,10 @@ response remains available without the query.
 With `save_preview: true`, the preview remains available after completion, cancellation or failure until a new job
 starts or the service exits. Earlier jobs have their own results and exports; their live
 preview URLs return 404 after eviction. For completed runs and runs cancelled after
-processing frames, the archive includes the last successfully encoded preview, if any,
-as `preview.jpg`. With `save_preview: false`, live publication remains available during
+processing frames, the archive includes the final processed frame's JPEG when encoding
+succeeds, even with live preview disabled. With `save_preview: false`, live publication remains available during
 processing, then the in-memory snapshot is released and no JPEG is archived.
-The report records the last sampled source frame and whether it was saved. No standalone JPEG is written
+The report records the last sampled source frame, publication/skip counts and whether it was saved. No standalone JPEG is written
 for live preview publication. This avoids the Windows sharing violation that previously
 occurred when replacing an open `preview.jpg` during an HTTP response.
 

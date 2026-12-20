@@ -42,6 +42,7 @@ class VideoRunner:
         self.models = models
         self._inference: tuple | None = None
         self._inference_key: tuple | None = None
+        self._inference_warmed = False
         self._run_lock = Lock()
 
     def run(
@@ -62,9 +63,11 @@ class VideoRunner:
         try:
             if preview_store is None:
                 if options.save_preview:
-                    preview_store = PreviewStore()
+                    preview_store = PreviewStore(demand_driven=True)
             else:
                 preview_store.clear()
+            if preview_store is not None:
+                preview_store.configure(options.preview_max_side)
             if profiler is not None:
                 profiler.begin()
             try:
@@ -126,6 +129,10 @@ class VideoRunner:
         probe = cv2.VideoCapture(str(video))
         try:
             fps, count = probe.get(cv2.CAP_PROP_FPS), probe.get(cv2.CAP_PROP_FRAME_COUNT)
+            source_size = (
+                probe.get(cv2.CAP_PROP_FRAME_WIDTH),
+                probe.get(cv2.CAP_PROP_FRAME_HEIGHT),
+            )
             if not probe.isOpened() or not math.isfinite(fps) or fps <= 0:
                 if profiler is not None:
                     profiler.fail("source_probe")
@@ -186,9 +193,12 @@ class VideoRunner:
         settings_status["model_cache_reused"] = (
             self._inference is not None and self._inference_key == inference_key
         )
+        load_seconds = warmup_seconds = 0.0
         if self._inference is None or self._inference_key != inference_key:
             self._inference = None
             self._inference_key = None
+            self._inference_warmed = False
+            load_started = perf_counter()
             if cancel.is_set():
                 return cancelled_before_processing
             detection = DetectionStage(
@@ -224,9 +234,48 @@ class VideoRunner:
                 )
             self._inference = detection, reid, fashion
             self._inference_key = inference_key
+            load_seconds = perf_counter() - load_started
+            if profiler is not None:
+                profiler.model_load_seconds = load_seconds
         if cancel.is_set():
             return cancelled_before_processing
         detection, reid, fashion = self._inference
+        if options.warmup_models and not self._inference_warmed:
+            emit({"phase": "Warming models"})
+            warmup_started = perf_counter()
+            size = (
+                tuple(int(value) for value in source_size)
+                if all(math.isfinite(value) and value >= 1 for value in source_size)
+                else (options.detector_image_size, options.detector_image_size)
+            )
+            try:
+                warmed_any = False
+                for model, arguments in ((detection.detector, (size,)), (reid, ()), (fashion, ())):
+                    if cancel.is_set():
+                        return cancelled_before_processing
+                    warmup = getattr(model, "warmup", None)
+                    if callable(warmup):
+                        warmup(*arguments)
+                        warmed_any = True
+                if device == "cuda" and warmed_any:
+                    import torch
+
+                    torch.cuda.synchronize()
+                self._inference_warmed = True
+            except BaseException:
+                self._inference = None
+                self._inference_key = None
+                self._inference_warmed = False
+                if profiler is not None:
+                    profiler.fail("model_warmup")
+                raise
+            finally:
+                warmup_seconds = perf_counter() - warmup_started
+                if profiler is not None:
+                    profiler.model_warmup_seconds = warmup_seconds
+        settings_status["model_cache_warmed"] = self._inference_warmed
+        if cancel.is_set():
+            return cancelled_before_processing
         tracking = TrackingStage(
             PersonTracker(ByteTrackConfig(frame_rate=fps)),
             reid,
@@ -265,7 +314,22 @@ class VideoRunner:
         frames, started = 0, perf_counter()
         decoded_frames, detected_frames, tracked_frames, confirmed_count = 0, 0, 0, 0
         preview_warning = None
+        preview_attempts = preview_published = 0
+        last_preview_attempt = -1
         timings = {"detection": 0.0, "tracking": 0.0, "fashion_storage_render": 0.0}
+
+        def publish_preview(frame_id: int, image: np.ndarray) -> None:
+            nonlocal preview_warning, preview_attempts, preview_published, last_preview_attempt
+            if preview_store is None:
+                return
+            last_preview_attempt = frame_id
+            preview_attempts += 1
+            with profiler.measure("preview") if profiler else nullcontext():
+                if preview_store.publish(frame_id, image):
+                    preview_warning = None
+                    preview_published += 1
+                else:
+                    preview_warning = "Live preview encoding failed; analysis is continuing."
 
         def detect_frames() -> Iterator[DetectionPacket]:
             nonlocal decoded_frames, detected_frames
@@ -366,14 +430,24 @@ class VideoRunner:
                             gallery.append(result)
                         if person.frame_id == frame.frame_id:
                             current_masks.append(parsed)
-                    with profiler.measure("render") if profiler else nullcontext():
-                        image = renderer.render(frame, tracks, current_masks)
-                        if options.output_width and image.shape[1] > options.output_width:
-                            height = max(
-                                2, round(image.shape[0] * options.output_width / image.shape[1])
-                            )
-                            height -= height % 2
-                            image = cv2.resize(image, (options.output_width, height))
+                    preview_due = preview_store is not None and preview_store.due(
+                        options.preview_fps
+                    )
+                    rendered = image = None
+                    if options.export_video or frame_sink is not None or preview_due:
+                        with profiler.measure("render") if profiler else nullcontext():
+                            rendered = renderer.render(frame, tracks, current_masks)
+                            if options.export_video or frame_sink is not None:
+                                image = rendered
+                                if options.output_width and image.shape[1] > options.output_width:
+                                    height = max(
+                                        2,
+                                        round(
+                                            image.shape[0] * options.output_width / image.shape[1]
+                                        ),
+                                    )
+                                    height -= height % 2
+                                    image = cv2.resize(image, (options.output_width, height))
                     if options.export_video:
                         if writer is None:
                             try:
@@ -413,15 +487,9 @@ class VideoRunner:
                                 first_display = presented_at
                             last_display = presented_at
                         display_wait_seconds += perf_counter() - display_started
+                    if preview_due:
+                        publish_preview(frame.frame_id, rendered)
                     if frames == 1 or frames % 5 == 0 or confirmed:
-                        if preview_store is not None:
-                            with profiler.measure("preview") if profiler else nullcontext():
-                                if preview_store.publish(frame.frame_id, image):
-                                    preview_warning = None
-                                else:
-                                    preview_warning = (
-                                        "Live preview encoding failed; analysis is continuing."
-                                    )
                         elapsed = perf_counter() - started
                         with profiler.measure("progress") if profiler else nullcontext():
                             emit(
@@ -448,6 +516,12 @@ class VideoRunner:
                         aggregate_people = len(seen)
                     if profiler is not None:
                         profiler.completed(frame.frame_id)
+            # Retaining a final preview is independent of live demand and refresh cadence.
+            if frames and options.save_preview and last_preview_attempt != frame.frame_id:
+                if rendered is None:
+                    with profiler.measure("render") if profiler else nullcontext():
+                        rendered = renderer.render(frame, tracks, current_masks)
+                publish_preview(frame.frame_id, rendered)
             if frames == 0 and not cancel.is_set():
                 if profiler is not None:
                     profiler.fail("decode")
@@ -466,6 +540,7 @@ class VideoRunner:
             # A failed inference may leave a cached native model in an unusable state.
             self._inference = None
             self._inference_key = None
+            self._inference_warmed = False
             if writer is not None:
                 try:
                     writer.abort()
@@ -477,7 +552,12 @@ class VideoRunner:
                 error.add_note(f"Could not export partial metadata: {export_error}")
             raise
         finally:
-            tracking.reset()
+            try:
+                tracking.reset()
+            finally:
+                release_session = getattr(detection.detector, "release_session", None)
+                if callable(release_session):
+                    release_session()
         latest = preview_store.snapshot() if preview_store is not None else None
         if cancel.is_set():
             termination = "cancelled"
@@ -490,6 +570,15 @@ class VideoRunner:
         display_fps = None
         if displayed_frames > 1 and last_display > first_display:
             display_fps = (displayed_frames - 1) / (last_display - first_display)
+        runtime = {}
+        for name, model in (
+            ("detection", detection.detector),
+            ("reid", reid),
+            ("fashion", fashion),
+        ):
+            describe = getattr(model, "runtime_info", None)
+            if callable(describe):
+                runtime[name] = describe()
         report = {
             "state": "cancelled" if cancel.is_set() else "completed",
             "execution": (
@@ -530,6 +619,18 @@ class VideoRunner:
             "preview_frame": latest.frame_id if latest is not None else None,
             "preview_saved": options.save_preview and latest is not None,
             "preview_warning": preview_warning,
+            "preview_metrics": {
+                "max_side": options.preview_max_side,
+                "target_fps": options.preview_fps,
+                "attempted_frames": preview_attempts,
+                "published_frames": preview_published,
+                "skipped_frames": frames - preview_attempts,
+            },
+            "runtime": {
+                "model_load_seconds": load_seconds,
+                "model_warmup_seconds": warmup_seconds,
+                "models": runtime,
+            },
             "limitations": "Anonymous IDs and heuristic colors; accuracy needs labeled video.",
             "options": asdict(options),
             **settings_status,

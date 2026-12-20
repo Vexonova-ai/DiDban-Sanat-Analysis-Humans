@@ -27,6 +27,7 @@ class PersonDetector(IPersonDetector):
         if not math.isfinite(conf) or not 0 <= conf <= 1 or image_size <= 0:
             raise ConfigurationError("Invalid detector confidence or image size.")
         self.conf, self.image_size, self.device = conf, image_size, device
+        self._owns_model = model is None
         self.cropper = PersonCropper()
         if model is None:
             if not Path(weights).is_file():
@@ -38,6 +39,40 @@ class PersonDetector(IPersonDetector):
             except Exception as error:
                 raise ModelLoadError("Cannot load the local YOLO checkpoint.") from error
         self.model = model
+
+    def warmup(self, size: tuple[int, int]) -> None:
+        """Prepare the predictor on an artificial BGR frame at the source geometry."""
+        import numpy as np
+
+        width, height = size
+        self.detect(FrameData(0, 0.0, np.zeros((height, width, 3), dtype=np.uint8)))
+
+    def runtime_info(self) -> dict:
+        """Return the actual local network parameter device and dtype."""
+        if not self._owns_model:
+            return {"device": None, "dtype": None}
+        checkpoint = next(self.model.model.parameters(), None)
+        # Ultralytics may retain a CPU checkpoint and create a separate fused
+        # inference network in the predictor. Only the latter performs inference.
+        backend = getattr(self.model.predictor, "model", None)
+        network = getattr(backend, "model", None)
+        parameters = getattr(network, "parameters", None)
+        parameter = next(parameters(), None) if callable(parameters) else None
+        return {
+            "device": str(parameter.device) if parameter is not None else None,
+            "dtype": str(parameter.dtype) if parameter is not None else None,
+            "checkpoint_device": str(checkpoint.device) if checkpoint is not None else None,
+        }
+
+    def release_session(self) -> None:
+        """Release the predictor's last source image and result tensors between videos."""
+        if self._owns_model:
+            predictor = self.model.predictor
+            if predictor is not None:
+                # The next predict() initializes its own source, batch and results.
+                for name in ("dataset", "batch", "results", "plotted_img"):
+                    if hasattr(predictor, name):
+                        setattr(predictor, name, None)
 
     def detect(self, frame: FrameData) -> list[Detection]:
         """Return clipped person detections with independent BGR crops."""

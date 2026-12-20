@@ -42,6 +42,9 @@ REPORT_FIELDS = (
     "precision",
     "tracking_mode",
     "model_cache_reused",
+    "model_cache_warmed",
+    "runtime",
+    "preview_metrics",
 )
 WORKLOAD_FIELDS = (
     "frames",

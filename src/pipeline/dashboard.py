@@ -31,6 +31,8 @@ RUN_FIELDS = (
     "save_overlays",
     "save_preview",
     "retain_uploads",
+    "preview_max_side",
+    "preview_fps",
 )
 
 
@@ -103,7 +105,7 @@ class JobManager:
             self.uploads[key] = path
         return key
 
-    def start(self, upload: str, options: RunOptions) -> str:
+    def start(self, upload: str, options: RunOptions, *, preview_requested: bool = False) -> str:
         """Reject simultaneous runs and unknown uploads before starting a worker."""
         with self.lock:
             if self.thread is not None and self.thread.is_alive():
@@ -125,7 +127,9 @@ class JobManager:
                 "options": asdict(options),
             }
             cancel = Event()
-            preview_store = PreviewStore()
+            preview_store = PreviewStore(demand_driven=True)
+            if preview_requested:
+                preview_store.request_preview()
             thread = Thread(
                 target=self._run,
                 args=(key, self.uploads[upload], options, preview_store, cancel),
@@ -143,15 +147,15 @@ class JobManager:
         self, key: str, video: Path, options: RunOptions, preview_store: PreviewStore, cancel: Event
     ) -> None:
         def emit(values: dict) -> None:
+            if isinstance(self.runner, VideoRunner) and "results" in values:
+                with self.lock:
+                    same_results = len(values["results"]) == len(self.jobs[key]["results"])
+                if same_results:
+                    values = {name: value for name, value in values.items() if name != "results"}
+            detached = copy.deepcopy(values)
             with self.lock:
                 job = self.jobs[key]
-                # The runner's clothing records are append-only for the session.
-                if isinstance(self.runner, VideoRunner) and "results" in values:
-                    if len(values["results"]) == len(job["results"]):
-                        values = {
-                            name: value for name, value in values.items() if name != "results"
-                        }
-                job.update(copy.deepcopy(values))
+                job.update(detached)
                 if cancel.is_set() and self.jobs[key]["state"] == "running":
                     self.jobs[key]["phase"] = "Stopping after current inference"
 
@@ -159,7 +163,9 @@ class JobManager:
             if isinstance(self.runner, VideoRunner):
                 profiler = RunProfiler()
                 # Sample the system and physical GPUs without resetting CUDA allocator peaks.
-                with ResourceSampler("auto", wait_for_first=False) as sampler:
+                with ResourceSampler(
+                    "auto", interval=options.resource_sample_interval, wait_for_first=False
+                ) as sampler:
                     with self.lock:
                         self._telemetry = (key, profiler, sampler)
                     result = self.runner.run(
@@ -192,7 +198,12 @@ class JobManager:
         with self.lock:
             if self._telemetry is not None and self._telemetry[0] == key:
                 _, profiler, sampler = self._telemetry
-                result.update(telemetry=profiler.live(), resources=sampler.latest())
+                result.update(
+                    telemetry=profiler.live(),
+                    resources=sampler.latest(),
+                    runtime_profile=profiler.report(),
+                    resource_profile=sampler.report(),
+                )
                 self._telemetry = None
         emit(result)
 
@@ -221,42 +232,52 @@ class JobManager:
                     warnings.append(f"Could not remove uploaded video: {error}")
         return warnings
 
-    def snapshot(self, key: str, *, gallery_from: int | None = None) -> dict:
+    def snapshot(
+        self, key: str, *, gallery_from: int | None = None, preview_requested: bool = False
+    ) -> dict:
         """Return a detached snapshot so readers cannot mutate running state."""
         with self.lock:
             if key not in self.jobs:
                 raise KeyError(key)
-            job = self.jobs[key]
-            if gallery_from is None:
-                status = copy.deepcopy(job)
-            else:
-                gallery = job.get("gallery", job["results"])
-                offset = min(gallery_from, len(gallery))
-                status = copy.deepcopy(
-                    {
-                        name: value
-                        for name, value in job.items()
-                        if name not in {"results", "gallery", "confirmations"}
-                    }
-                )
-                status.update(
-                    gallery=copy.deepcopy(gallery[offset:]),
-                    gallery_offset=offset,
-                    gallery_total=len(gallery),
-                )
-            if self._telemetry is not None and self._telemetry[0] == key:
-                _, profiler, sampler = self._telemetry
-                status.update(telemetry=profiler.live(), resources=copy.deepcopy(sampler.latest()))
-            if key == self._preview_job:
-                latest = self._preview_store.snapshot()
-                if latest is not None:
-                    status.update(preview="preview.jpg", preview_frame=latest.frame_id)
-            return status
+            # Nested values are replaced, never edited in place by the producer.
+            job = self.jobs[key].copy()
+            telemetry = self._telemetry if self._telemetry and self._telemetry[0] == key else None
+            preview_store = self._preview_store if key == self._preview_job else None
+        if gallery_from is None:
+            status = copy.deepcopy(job)
+        else:
+            gallery = job.get("gallery", job["results"])
+            offset = min(gallery_from, len(gallery))
+            status = copy.deepcopy(
+                {
+                    name: value
+                    for name, value in job.items()
+                    if name not in {"results", "gallery", "confirmations"}
+                }
+            )
+            status.update(
+                gallery=copy.deepcopy(gallery[offset:]),
+                gallery_offset=offset,
+                gallery_total=len(gallery),
+            )
+        if telemetry is not None:
+            _, profiler, sampler = telemetry
+            status.update(telemetry=profiler.live(), resources=copy.deepcopy(sampler.latest()))
+        if preview_store is not None:
+            if preview_requested and job["state"] == "running":
+                preview_store.request_preview()
+            latest = preview_store.snapshot()
+            if latest is not None:
+                status.update(preview="preview.jpg", preview_frame=latest.frame_id)
+        return status
 
     def preview(self, key: str) -> PreviewFrame:
         """Return the active job's latest image, including after it has stopped."""
         with self.lock:
-            latest = self._preview_store.snapshot() if key == self._preview_job else None
+            store = self._preview_store if key == self._preview_job else None
+        if store is not None:
+            store.request_preview()
+        latest = store.snapshot() if store is not None else None
         if latest is None:
             raise KeyError(key)
         return latest
@@ -364,18 +385,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     }
                 )
             elif re.fullmatch(r"/api/jobs/[a-f0-9]{32}", path):
-                offset = parse_qs(urlparse(self.path).query, keep_blank_values=True).get(
-                    "gallery_from"
-                )
+                query = parse_qs(urlparse(self.path).query, keep_blank_values=True)
+                offset = query.get("gallery_from")
+                interest = query.get("preview", ["0"])
                 if offset is not None and (
                     len(offset) != 1 or not re.fullmatch(r"\d{1,9}", offset[0])
                 ):
                     self._json({"error": "Invalid gallery offset"}, 400)
                     return
+                if interest not in (["0"], ["1"]):
+                    self._json({"error": "Invalid preview interest"}, 400)
+                    return
                 self._json(
                     self.server.manager.snapshot(
                         path.rsplit("/", 1)[1],
                         gallery_from=int(offset[0]) if offset else None,
+                        preview_requested=interest == ["1"],
                     )
                 )
             elif re.fullmatch(
@@ -510,7 +535,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 options = replace(
                     defaults, **{field: data[field] for field in RUN_FIELDS if field in data}
                 )
-                self._json({"id": self.server.manager.start(data.get("upload_id"), options)}, 202)
+                preview_requested = data.get("preview", False)
+                if type(preview_requested) is not bool:
+                    raise ValueError("Preview interest must be Boolean")
+                self._json(
+                    {
+                        "id": self.server.manager.start(
+                            data.get("upload_id"), options, preview_requested=preview_requested
+                        )
+                    },
+                    202,
+                )
             elif re.fullmatch(r"/api/jobs/[a-f0-9]{32}/cancel", self.path):
                 self.server.manager.stop(self.path.split("/")[3])
                 self._json({"ok": True})

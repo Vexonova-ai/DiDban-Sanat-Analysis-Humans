@@ -83,6 +83,41 @@ def test_uploaded_video_is_removed_on_cancel_when_retention_disabled(tmp_path):
         assert request(server, "POST", "/api/jobs", payload, headers)[0] == 400
 
 
+def test_status_preview_interest_is_explicit_and_validated(tmp_path):
+    class InterestRunner:
+        def __init__(self):
+            self.ready = Event()
+            self.store = None
+
+        def run(self, video, root, options, emit, cancel, *, preview_store=None):
+            self.store = preview_store
+            self.ready.set()
+            assert cancel.wait(10)
+            return {"state": "cancelled"}
+
+    runner = InterestRunner()
+    manager = JobManager(tmp_path, runner)
+    with serve_dashboard(manager) as server:
+        headers = credentials(server)
+        upload = manager.register(Path("synthetic.video"))
+        code, _, body = request(
+            server, "POST", "/api/jobs", json.dumps({"upload_id": upload}), headers
+        )
+        assert code == 202
+        key = json.loads(body)["id"]
+        assert runner.ready.wait(5)
+        url = f"/api/jobs/{key}"
+        assert request(server, "GET", url, headers=headers)[0] == 200
+        assert not runner.store.due(2)
+        assert request(server, "GET", url + "?preview=0", headers=headers)[0] == 200
+        assert not runner.store.due(2)
+        assert request(server, "GET", url + "?preview=invalid", headers=headers)[0] == 400
+        assert request(server, "GET", url + "?preview=1", headers=headers)[0] == 200
+        assert runner.store.due(2)
+        assert request(server, "POST", url + "/cancel", "{}", headers)[0] == 200
+        manager.thread.join(5)
+
+
 def test_cross_origin_and_unauthenticated_requests_are_rejected(service):
     assert request(service, "GET", "/api/health")[0] == 403
     headers = credentials(service)

@@ -56,12 +56,12 @@ def staged_frames[T, U](
     end = object()
     incoming: Queue = (
         _ProfiledQueue(capacity, end, profiler.queue("detection_to_tracking", capacity))
-        if profiler is not None
+        if profiler is not None and profiler.detailed
         else Queue(capacity)
     )
     outgoing: Queue = (
         _ProfiledQueue(capacity, end, profiler.queue("tracking_to_consumer", capacity))
-        if profiler is not None
+        if profiler is not None and profiler.detailed
         else Queue(capacity)
     )
 

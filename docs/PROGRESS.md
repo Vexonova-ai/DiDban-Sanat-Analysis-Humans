@@ -1189,3 +1189,99 @@ resolution coverage remains dependent on the local runtime.
 The authorized encoding optimization is complete. Stop at this checkpoint
 and await the next instruction. The local phase commit uses the subject
 `perf(video): optimize annotated video encoding` and follows `aca8224`.
+
+## Additional checkpoint - Phase 2 dashboard and inference runtime optimization
+
+### Completed work
+
+- Compared the original Phase 1 commit `83955c4` and optimized runtime
+  using identical 300-frame, FP32/CUDA, metadata-only settings on the authorized
+  `data/video2.mp4`. Two warm trials each tested headless and actively polled
+  loopback dashboard execution, with additional idle, resource-sampler, cold
+  and full 401-frame native live diagnostics. A later faster execution condition
+  was checked through an additional matched, reversed-order old/new pair.
+- Implemented configurable JPEG longest side and wall-clock refresh rate.
+  Dashboard preview interest uses a short lease and latest-only immutable
+  images. No live consumer means no preview render/encode work. Visual
+  output is rendered only when required, preserving all analysis frames,
+  independent video export sizing and final preview retention.
+- Reduced the duration of dashboard status snapshot lock ownership,
+  kept incremental gallery delivery and made resource sampling configurable
+  with a two-second default. Added model load/warm-up and active network
+  placement information, preview frame accounting and terminal dashboard
+  profiling. Standalone CLI uses bounded aggregate timing statistics.
+- Added one-time synthetic model warm-up per compatible cached runtime,
+  configurable through YAML and CLI. Verified the actual YOLO predictor
+  network, OSNet and SegFormer on CUDA FP32. The CPU YOLO checkpoint is
+  separate from its fused CUDA predictor. Released per-session predictor
+  frame/result references and preserved tracker/buffer/identity resets.
+- Independently evaluated Transformers fast preprocessing and FP16 YOLO,
+  OSNet and SegFormer. Retained the qualified FP32 models and explicit slow
+  processor because of measured numerical changes, limited accuracy evidence
+  or inadequate whole-pipeline speed benefits.
+- Investigated native display timing and queue backpressure around frame
+  300. Both complete live trials displayed all 401 frames, with higher
+  processing rates after frame 300. The manual decline was not reproduced.
+  The three-worker architecture and queue capacity eight remain unchanged.
+
+### Measured results
+
+| Comparable warm variant | Original processing / total FPS | Optimized processing / total FPS |
+| --- | ---: | ---: |
+| Headless, initial two-trial mean | 14.25 / 14.09 | 14.84 / 14.68 |
+| Active dashboard, initial two-trial mean | 13.56 / 13.41 | 14.67 / 14.48 |
+| Dashboard without a consumer | 13.73 / 13.60 | 14.00 / 13.82 |
+| Headless, additional faster-condition trial | 47.61 / 46.54 | 47.87 / 46.91 |
+| Active dashboard, additional faster-condition trial | 46.80 / 45.65 | 48.97 / 47.73 |
+
+The initial warm dashboard mean improved 8.2%, with render calls falling from
+300 to 23/22 and JPEG calls from 62 to 23/22. Consumer-free optimized runs
+rendered and encoded zero previews. The additional faster-condition
+dashboard improved 4.7% in one pair. Its rendering service fell from 1.263 s
+to 0.031 s and preview calls from 62 to 11. At a 640-pixel preview side,
+the additional optimized trial reached 48.13 processing FPS.
+
+The real shared metadata-only benchmark with 90-frame warm-up and 300
+measured frames per mode reached 37.19 sequential FPS and 47.97 threaded
+FPS (1.290×). Large throughput variation between the first and later
+measurements occurred even in the original implementation. The actual
+matched dashboard/headless difference was small in both conditions.
+The cause of the earlier manual gap remains unresolved.
+
+All 21 matched 300-frame FP32 sessions produced the same complete
+tracking/confirmation/garment result signature after excluding session
+identifiers, six confirmed people, 1617 tracked observations, zero skipped
+or abandoned analysis frames, and valid archive CRCs. Details of the
+separate inference precision experiments, model/host measurements and
+limitations are in [PERFORMANCE_OPTIMIZATION.md](PERFORMANCE_OPTIMIZATION.md).
+
+### Validation
+
+| Check | Actual result |
+| --- | --- |
+| Initial targeted regression suite | 122 passed, two failed because status snapshots for old jobs omitted the return value. Corrected the return path. |
+| Full inference pytest suite with optional FFmpeg/NVENC tests | 585 passed, 4 skipped in 19.76 s. |
+| Full lightweight pytest suite | 539 passed, 8 skipped in 16.73 s. Both environments passed 100% measured core coverage. |
+| Ruff lint/format (both environments), CLI/benchmark help, dashboard JavaScript and Git diff checks | Passed. |
+| Real metadata-only benchmark and native live trials | Eligible paired benchmark, complete 401-frame live presentations and preserved cancellation/frame accounting. |
+| Real CUDA CLI NVENC export with 30 frames, preview rate zero and preview side 640 | 30 verified output frames at 30 FPS, 1280 × 720 video and independent 640 × 360 retained final JPEG from frame 29. All three active networks reported CUDA/FP32. |
+
+No dependency synchronization, replacement PyTorch build, model download,
+system power setting change or external repository operation occurred.
+All trial reports, precision diagnostics, video artifacts and the original
+commit snapshot remain local under the ignored `outputs/runtime-optimization/`
+directory.
+
+### Remaining limitations and next phase
+
+The runtime reduced preview/rendering overhead while the measured
+end-to-end rates remained sensitive to execution conditions and native GUI
+pacing. Broader labeled accuracy tests are required before changing
+preprocessing or production precision. Extended soak tests, browser-specific
+rendering cost and controlled host/device power and clock experiments remain
+open. The user-authorized Phase 2 is complete and stops here pending further
+instruction.
+
+The local phase commit uses the subject
+`perf(pipeline): optimize dashboard preview and inference runtime` and follows
+`83955c4`.

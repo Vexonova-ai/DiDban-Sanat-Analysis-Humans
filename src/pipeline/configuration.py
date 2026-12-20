@@ -35,6 +35,10 @@ class RunOptions:
     retain_uploads: bool = True
     video_encoder: str = "auto"
     ffmpeg_path: str | None = None
+    preview_max_side: int = 960
+    preview_fps: float = 2.0
+    resource_sample_interval: float = 2.0
+    warmup_models: bool = True
 
     def __post_init__(self) -> None:
         if self.max_frames is not None and (
@@ -81,6 +85,22 @@ class RunOptions:
         for name in ("save_masks", "save_crops", "save_overlays", "save_preview", "retain_uploads"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be Boolean")
+        if type(self.preview_max_side) is not int or not 160 <= self.preview_max_side <= 1920:
+            raise ValueError("preview_max_side must be between 160 and 1920 pixels")
+        if (
+            type(self.preview_fps) not in (int, float)
+            or not math.isfinite(self.preview_fps)
+            or not 0 <= self.preview_fps <= 10
+        ):
+            raise ValueError("preview_fps must be between 0 and 10")
+        if (
+            type(self.resource_sample_interval) not in (int, float)
+            or not math.isfinite(self.resource_sample_interval)
+            or self.resource_sample_interval <= 0
+        ):
+            raise ValueError("resource_sample_interval must be finite and positive")
+        if type(self.warmup_models) is not bool:
+            raise ValueError("warmup_models must be Boolean")
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> "RunOptions":
@@ -135,6 +155,12 @@ class RunOptions:
             save_overlays=storage.get("save_overlays", defaults.save_overlays),
             save_preview=storage.get("save_preview", defaults.save_preview),
             retain_uploads=storage.get("retain_uploads", defaults.retain_uploads),
+            preview_max_side=pipeline.get("preview_max_side", defaults.preview_max_side),
+            preview_fps=pipeline.get("preview_fps", defaults.preview_fps),
+            resource_sample_interval=pipeline.get(
+                "resource_sample_interval", defaults.resource_sample_interval
+            ),
+            warmup_models=pipeline.get("warmup_models", defaults.warmup_models),
         )
 
 

@@ -124,18 +124,24 @@ class QueueProfile:
 class RunProfiler:
     """Collect per-stage service times and decode-to-completion latency for one run."""
 
-    def __init__(self, *, synchronize_cuda: bool = False) -> None:
+    def __init__(self, *, synchronize_cuda: bool = False, detailed: bool = True) -> None:
         self.synchronize_cuda = synchronize_cuda
+        self.detailed = detailed
         self.device: str | None = None
         self.started: float | None = None
         self.processing_started: float | None = None
         self.processing_ended: float | None = None
         self.ended: float | None = None
         self.failure_stage: str | None = None
+        self.model_load_seconds = 0.0
+        self.model_warmup_seconds = 0.0
         self._lock = Lock()
         self._samples: dict[str, list[float]] = {stage: [] for stage in STAGES}
+        self._counts = dict.fromkeys(STAGES, 0)
         self._totals = dict.fromkeys(STAGES, 0.0)
         self._latency_total = 0.0
+        self._latency_count = 0
+        self._latency_last = 0.0
         self._inflight: dict[int, float] = {}
         self._latencies: list[float] = []
         self.queues: dict[str, QueueProfile] = {}
@@ -190,14 +196,18 @@ class RunProfiler:
         else:
             elapsed = perf_counter() - start
             with self._lock:
-                self._samples[stage].append(elapsed)
+                if self.detailed:
+                    self._samples[stage].append(elapsed)
+                self._counts[stage] += 1
                 self._totals[stage] += elapsed
 
     def decoded(self, frame_id: int, started: float) -> None:
         """Start frame latency at the beginning of a successful decode call."""
         now = perf_counter()
         with self._lock:
-            self._samples["decode"].append(now - started)
+            if self.detailed:
+                self._samples["decode"].append(now - started)
+            self._counts["decode"] += 1
             self._totals["decode"] += now - started
             self._inflight[frame_id] = started
 
@@ -206,7 +216,10 @@ class RunProfiler:
         now = perf_counter()
         with self._lock:
             elapsed = now - self._inflight.pop(frame_id)
-            self._latencies.append(elapsed)
+            if self.detailed:
+                self._latencies.append(elapsed)
+            self._latency_count += 1
+            self._latency_last = elapsed
             self._latency_total += elapsed
 
     def queue(self, name: str, capacity: int) -> QueueProfile:
@@ -221,15 +234,15 @@ class RunProfiler:
         with self._lock:
             stages = {
                 name: {
-                    "calls": len(values),
-                    "mean_ms": self._totals[name] * 1000 / len(values) if values else None,
+                    "calls": count,
+                    "mean_ms": self._totals[name] * 1000 / count if count else None,
                 }
-                for name, values in self._samples.items()
+                for name, count in self._counts.items()
             }
-            count = len(self._latencies)
+            count = self._latency_count
             return {
                 "latency_mean_ms": self._latency_total * 1000 / count if count else None,
-                "latency_last_ms": self._latencies[-1] * 1000 if count else None,
+                "latency_last_ms": self._latency_last * 1000 if count else None,
                 "latency_frames": count,
                 "failure_stage": self.failure_stage,
                 "stages": stages,
@@ -257,11 +270,26 @@ class RunProfiler:
             if self.ended is not None and self.processing_ended is not None
             else None
         )
-        frames = len(self._latencies)
-        rendered = distribution(self._samples["render"])
+        frames = self._latency_count
+
+        def summarize(values: list[float], count: int, total: float) -> dict:
+            if self.detailed:
+                return distribution(values)
+            return {
+                **distribution([]),
+                "count": count,
+                "total": total,
+                "mean": total / count if count else None,
+            }
+
+        rendered = summarize(
+            self._samples["render"], self._counts["render"], self._totals["render"]
+        )
         return {
             "timing_seconds": {
                 "startup": startup,
+                "model_load": self.model_load_seconds,
+                "model_warmup": self.model_warmup_seconds,
                 "processing": processing,
                 "finalization": finalization,
                 "total": total,
@@ -273,16 +301,20 @@ class RunProfiler:
                 if rendered["total"]
                 else None,
             },
-            "latency_seconds": distribution(self._latencies),
-            "stage_seconds": {name: distribution(values) for name, values in self._samples.items()},
+            "latency_seconds": summarize(self._latencies, frames, self._latency_total),
+            "stage_seconds": {
+                name: summarize(values, self._counts[name], self._totals[name])
+                for name, values in self._samples.items()
+            },
             "queues": {name: queue.report() for name, queue in self.queues.items()},
             "frame_counts": {
-                "decoded": len(self._samples["decode"]),
-                "detected": len(self._samples["detection"]),
-                "tracked": len(self._samples["tracking"]),
+                "decoded": self._counts["decode"],
+                "detected": self._counts["detection"],
+                "tracked": self._counts["tracking"],
                 "processed": frames,
                 "abandoned": len(self._inflight),
             },
             "cuda_stage_synchronization": self.device == "cuda" and self.synchronize_cuda,
+            "detailed_samples": self.detailed,
             "failure_stage": self.failure_stage,
         }

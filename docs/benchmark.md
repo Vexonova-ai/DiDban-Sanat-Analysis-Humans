@@ -67,6 +67,7 @@ limits each measured run. `--export` includes video encoding in both modes.
 | Metric | Definition |
 | --- | --- |
 | `timing_seconds.startup` | Runner entry to processing start, including source probe, setup and model initialization that occurs before processing. |
+| `timing_seconds.model_load` / `model_warmup` | Subcomponents of startup for model construction and synthetic inference warm-up. Compatible cached runs report zero for completed setup work. |
 | `timing_seconds.processing` | Wall time from before frame transport starts to after worker joins and completion of outstanding CUDA work. |
 | `timing_seconds.finalization` | Encoder close and playback verification, tracking reset, report/ZIP creation and runner return after the processing clock stops. |
 | `timing_seconds.total` | Startup, processing and finalization wall time. Trial orchestration, temporary-directory removal and sampler startup/shutdown are outside this clock. |
@@ -78,7 +79,8 @@ limits each measured run. `--export` includes video encoding in both modes.
 | `encoding` | Selected encoder, codec/backend, hardware status, settings, submitted/verified frames, file size, setup, synchronous submission, close and playback verification durations, and fallback diagnostics. Null without export. |
 | `displayed_frames` / `display_fps` | Actual OpenCV presentations reported by a live sink and interval-based display rate. These are zero/null in headless benchmarks. |
 | `latency_seconds` | Per completed frame, monotonic time from the start of successful decode to completion of processing, including queues, fashion work, encode, and preview/progress/display when applicable. Writer flush and final ZIP creation are separate. |
-| `stage_seconds` | Service times per successful stage call. Decode, detection, tracking (including ReID), rendering/resize, encode and display have frame-level samples. Fashion and storage have one sample per analyzed confirmed person. Storage includes crop overlay preparation and persistence. Preview and progress are sampled on their existing cadence. |
+| `stage_seconds` | Service times per successful stage call. Decode, detection and tracking (including ReID) have frame-level samples. Rendering, encoding and display are measured when required. Fashion and storage have one sample per analyzed confirmed person. Storage includes crop overlay preparation and persistence. Preview counts actual JPEG publications and progress measures progress callbacks. |
+| `runtime` / `preview_metrics` | Model construction/warm-up time, active network device/dtype, preview settings and attempted/published/skipped preview frame counts. |
 
 Timing distributions report actual sample `count`, `total`, `mean`, `p50`, `p95`,
 `p99`, `min` and `max` using linear interpolation. An empty stage has count and total
@@ -92,6 +94,12 @@ synchronizes outstanding CUDA work at the processing clock boundaries. The encod
 stage measures frame submission service time. For standalone FFmpeg this includes
 blocking pipe writes and may overlap native encoding, so it is distinct from the
 codec's internal per-frame service time.
+
+The standalone CLI uses aggregate profiling for potentially long videos.
+Its stage counts, totals, means and frame latency mean are measured without
+retaining individual timings or queue wait samples. Detailed percentile and
+queue distributions remain available in the benchmark and dashboard terminal
+`runtime_profile`. A final retained JPEG is generated even without live demand.
 
 Frame counts are `decoded_frames`, `detected_frames` (successful detector calls),
 `tracked_frames`, `frames` (processed annotated frames), `abandoned_frames` (decoded

@@ -5,7 +5,7 @@ import sys
 import pytest
 
 from src.pipeline.benchmark import summarize_comparison
-from src.pipeline.profiling import QueueProfile, distribution
+from src.pipeline.profiling import QueueProfile, RunProfiler, distribution
 from src.pipeline.resources import ResourceSampler, parse_gpu_sample
 
 
@@ -16,6 +16,29 @@ def test_distribution_linear_percentiles_and_empty_samples():
     assert values["p95"] == pytest.approx(3.85)
     assert values["p99"] == pytest.approx(3.97)
     assert distribution([])["p50"] is None and distribution([])["count"] == 0
+
+
+def test_summary_profiler_keeps_real_counts_and_totals_without_frame_samples():
+    from time import perf_counter
+
+    profiler = RunProfiler(detailed=False)
+    profiler.begin()
+    profiler.begin_processing("cpu")
+    for frame_id in range(3):
+        profiler.decoded(frame_id, perf_counter())
+        with profiler.measure("detection"):
+            pass
+        profiler.completed(frame_id)
+    profiler.end_processing()
+    profiler.finish()
+    report = profiler.report()
+    assert report["frame_counts"]["decoded"] == report["frame_counts"]["processed"] == 3
+    assert report["stage_seconds"]["detection"]["count"] == 3
+    assert report["stage_seconds"]["detection"]["mean"] is not None
+    assert report["stage_seconds"]["detection"]["p95"] is None
+    assert report["latency_seconds"]["count"] == 3
+    assert profiler.live()["latency_frames"] == 3
+    assert not profiler._latencies and all(not samples for samples in profiler._samples.values())
 
 
 def test_queue_time_weighted_occupancy_and_shutdown_drain():

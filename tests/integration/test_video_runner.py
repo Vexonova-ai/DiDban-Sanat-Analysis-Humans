@@ -2,6 +2,7 @@
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from threading import Event
 from zipfile import ZipFile
 
@@ -373,6 +374,71 @@ def test_display_rate_uses_actual_presentation_timestamps(tmp_path, input_video)
     assert report["termination_reason"] == "frame_limit"
 
 
+def test_headless_without_visual_consumers_skips_render_and_preview(tmp_path, input_video):
+    profiler = RunProfiler()
+    previews = PreviewStore(demand_driven=True)
+    report = VideoRunner(ModelPaths(input_video, input_video)).run(
+        input_video,
+        tmp_path / "no-consumer",
+        RunOptions(device="cpu", export_video=False, save_preview=False),
+        lambda _: None,
+        Event(),
+        preview_store=previews,
+        profiler=profiler,
+    )
+    assert report["frames"] == report["decoded_frames"] == report["tracked_frames"] == 25
+    assert report["skipped_frames"] == 0
+    assert report["preview_metrics"]["skipped_frames"] == 25
+    assert report["preview_metrics"]["published_frames"] == 0
+    assert profiler.report()["stage_seconds"]["render"]["count"] == 0
+    assert profiler.report()["stage_seconds"]["preview"]["count"] == 0
+    assert previews.snapshot() is None
+
+
+def test_explicit_preview_interest_can_start_mid_session_without_skipping_analysis(
+    tmp_path, input_video
+):
+    previews = PreviewStore(demand_driven=True)
+    profiler = RunProfiler()
+
+    def emit(event):
+        if event.get("frames") == 5:
+            assert previews.snapshot() is None
+            previews.request_preview()
+
+    report = VideoRunner(ModelPaths(input_video, input_video)).run(
+        input_video,
+        tmp_path / "interest",
+        RunOptions(device="cpu", export_video=False, save_preview=False),
+        emit,
+        Event(),
+        preview_store=previews,
+        profiler=profiler,
+    )
+    assert report["frames"] == 25 and report["skipped_frames"] == 0
+    assert 0 < report["preview_metrics"]["published_frames"] < 25
+    assert report["preview_frame"] >= 5
+    assert previews.snapshot() is None
+
+
+def test_retention_only_preview_is_final_frame_even_when_live_rate_is_zero(tmp_path, input_video):
+    profiler = RunProfiler()
+    report = VideoRunner(ModelPaths(input_video, input_video)).run(
+        input_video,
+        tmp_path / "final-only",
+        RunOptions(device="cpu", export_video=False, preview_fps=0),
+        lambda _: None,
+        Event(),
+        profiler=profiler,
+    )
+    assert report["preview_frame"] == 24 and report["preview_saved"]
+    assert report["preview_metrics"]["published_frames"] == 1
+    assert profiler.report()["stage_seconds"]["render"]["count"] == 1
+    assert profiler.report()["stage_seconds"]["preview"]["count"] == 1
+    with ZipFile(tmp_path / "final-only" / "results.zip") as archive:
+        assert "preview.jpg" in archive.namelist()
+
+
 def test_benchmark_command_warms_each_trial_and_saves_structured_paired_report(
     tmp_path, input_video, monkeypatch
 ):
@@ -582,7 +648,7 @@ def test_http_preview_does_not_block_runner_and_is_evicted_on_next_job(
                 server, "POST", "/api/uploads", input_video.read_bytes(), headers
             )
             assert code == 200
-            payload = json.dumps({"upload_id": json.loads(body)["upload_id"]})
+            payload = json.dumps({"upload_id": json.loads(body)["upload_id"], "preview": True})
             code, _, body = request(server, "POST", "/api/jobs", payload, headers)
             assert code == 202
             job = json.loads(body)["id"]
@@ -767,6 +833,74 @@ def test_repeated_runs_reuse_models_without_reusing_identities(tmp_path, input_v
     assert runner._inference is models
     runner.run(input_video, tmp_path / "cpu", RunOptions(device="cpu"), lambda _: None, Event())
     assert runner._inference is not models
+
+
+def test_model_warmup_runs_once_per_compatible_runtime_and_resets_session_state(
+    tmp_path, input_video, monkeypatch
+):
+    calls = []
+
+    class Detector(SyntheticDetector):
+        def warmup(self, size):
+            assert size == (32, 32)
+            calls.append("detector")
+
+        def release_session(self):
+            calls.append("release")
+
+    class Reid(SyntheticReID):
+        def warmup(self):
+            calls.append("reid")
+
+    class Fashion(SyntheticFashion):
+        def warmup(self):
+            calls.append("fashion")
+
+    monkeypatch.setattr("src.detection.person_detector.PersonDetector", Detector)
+    monkeypatch.setattr("src.tracking.reid_model.ReIDModel", Reid)
+    monkeypatch.setattr("src.fashion.fashion_model.FashionModel", Fashion)
+    runner = VideoRunner(ModelPaths(input_video, input_video))
+    options = RunOptions(device="cpu", export_video=False, save_preview=False, warmup_models=False)
+    first = runner.run(input_video, tmp_path / "first", options, lambda _: None, Event())
+    assert calls == ["release"]
+    options = replace(options, warmup_models=True)
+    second = runner.run(input_video, tmp_path / "second", options, lambda _: None, Event())
+    third = runner.run(input_video, tmp_path / "third", options, lambda _: None, Event())
+    assert calls == ["release", "detector", "reid", "fashion", "release", "release"]
+    assert second["model_cache_reused"] and third["model_cache_reused"]
+    assert second["model_cache_warmed"] and third["model_cache_warmed"]
+    assert first["confirmations"] == second["confirmations"] == third["confirmations"]
+    assert len({first["session_id"], second["session_id"], third["session_id"]}) == 3
+    runner.run(
+        input_video,
+        tmp_path / "new-settings",
+        replace(options, detector_confidence=0.2),
+        lambda _: None,
+        Event(),
+    )
+    assert calls[-4:] == ["detector", "reid", "fashion", "release"]
+
+
+def test_warmup_failure_invalidates_runtime_before_analysis(tmp_path, input_video, monkeypatch):
+    class Detector(SyntheticDetector):
+        def warmup(self, size):
+            raise RuntimeError("Cannot warm model")
+
+    monkeypatch.setattr("src.detection.person_detector.PersonDetector", Detector)
+    runner = VideoRunner(ModelPaths(input_video, input_video))
+    profiler = RunProfiler()
+    with pytest.raises(RuntimeError, match="Cannot warm model"):
+        runner.run(
+            input_video,
+            tmp_path / "failed-warmup",
+            RunOptions(device="cpu"),
+            lambda _: None,
+            Event(),
+            profiler=profiler,
+        )
+    assert runner._inference is None
+    assert profiler.report()["failure_stage"] == "model_warmup"
+    assert profiler.report()["frame_counts"]["decoded"] == 0
 
 
 def test_threaded_and_sequential_use_same_stages_and_confirmation_policy(tmp_path, input_video):
@@ -962,3 +1096,6 @@ def test_output_resize_preserves_inference_coordinates(tmp_path, input_video, li
         assert success and frame.shape[:2] == (height, width)
     finally:
         capture.release()
+    with ZipFile(root / "results.zip") as archive:
+        image = cv2.imdecode(np.frombuffer(archive.read("preview.jpg"), np.uint8), cv2.IMREAD_COLOR)
+        assert image.shape[:2] == (32, 800)

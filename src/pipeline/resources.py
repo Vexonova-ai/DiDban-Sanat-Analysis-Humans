@@ -74,6 +74,7 @@ class ResourceSampler:
         self._metrics: dict[str, list[float]] = {field: [] for field in RESOURCE_FIELDS}
         self._gpus: dict[str, dict] = {}
         self._timestamps: list[float] = []
+        self._sample_durations: list[float] = []
         self._warnings: list[str] = []
         self._smi = shutil.which("nvidia-smi")
         self._torch = None
@@ -196,6 +197,7 @@ class ResourceSampler:
                     },
                     "physical_gpus": gpus,
                 }
+                self._sample_durations.append(perf_counter() - self._timestamps[-1])
 
             sample(cpu=False)
             # Prime CPU deltas again after the initial GPU query, before the trial starts.
@@ -223,6 +225,7 @@ class ResourceSampler:
             "requested_interval_seconds": self.interval,
             "sample_count": len(self._timestamps),
             "sample_gap_seconds": distribution(gaps),
+            "sample_service_seconds": distribution(self._sample_durations),
             "psutil_available": self._psutil_available,
             "physical_gpu_source": "nvidia-smi" if self._gpus else None,
             "metrics": {key: _sample_summary(values) for key, values in self._metrics.items()},

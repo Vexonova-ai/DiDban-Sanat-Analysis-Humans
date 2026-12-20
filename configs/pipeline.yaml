@@ -23,6 +23,10 @@ pipeline:
   workers: 3
   queue_size: 8
   execution_mode: threaded
+  preview_max_side: 960
+  preview_fps: 2.0
+  resource_sample_interval: 2.0
+  warmup_models: true
 storage:
   output_dir: outputs/
   save_masks: true
