@@ -1016,4 +1016,6 @@ Phase 8 - README and documentation. Await authorization.
 
 ### Commit reference
 
-The Phase 7 implementation commit hash will be recorded following successful validation.
+Phase 7 implementation commit `4eb9ed1f457d3fc94f3c1317600e2350694f26f8`
+(`fix(integration): isolate sessions and harden cancellation and exports`). A subsequent
+progress-only commit records this reference. Both commits are local.
