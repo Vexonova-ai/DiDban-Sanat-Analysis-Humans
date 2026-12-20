@@ -99,20 +99,24 @@ and annotated output width; other stage settings come from the loaded configurat
 | `fashion.enabled` | `true` | One fashion inference per confirmed identity; `false` disables clothing inference while leaving tracking and confirmation active. |
 | `pipeline.queue_size` | `8` | Maximum packets per FIFO in threaded mode. |
 | `pipeline.execution_mode` | `threaded` | Three overlapping stages or the same stages executed sequentially for comparison and diagnosis. |
+| `storage.save_masks`, `save_crops`, `save_overlays`, `save_preview`, `save_video` | `true` | Independent retention switches for images and annotated video. |
+| `storage.retain_uploads` | `true` | Keep server-generated uploaded videos for repeated runs; false discards them after each job and on orderly shutdown. |
 
 The local model filenames and OSNet architecture remain selectable using the existing
 dashboard command-line flags. The SegFormer checkpoint remains pinned to the documented
-revision. Storage and model-name entries in the YAML are reference values for later
-configuration work. Current processing uses FP32 model inference; FP16 is not enabled.
+revision. Image retention switches are active; model-name and output directory entries
+remain reference values, with checkpoint and output paths selected by launcher flags.
+Current processing uses FP32 model inference; FP16 is not enabled.
 
 ## Local artifacts and access
 
 Uploads are stored under `outputs/dashboard/uploads`. Each run receives an independent
-directory under `outputs/dashboard` containing annotated.webm, report.json, selected
-clothing crop overlays, masks, JSONL records and results.zip.
+directory under `outputs/dashboard` containing report.json, persons.json, persons.csv,
+categories.csv, aggregates.csv, JSONL records, results.zip and enabled image/video
+artifacts. See [storage and retention details](storage.md).
 The archive excludes the original uploaded video. These are local private artifacts,
-ignored by Git. They are retained until you remove them; stop analysis before cleaning
-up a run or its upload. Model embeddings are never written to disk.
+ignored by Git. Enabled artifact types are retained until you remove them. Stop analysis
+before cleaning an active session. Model embeddings are never written to disk.
 
 Live preview uses a latest-only JPEG held in memory (at most 960 pixels on either side
 and 2 MiB of encoded data). The dashboard serves it through the existing authenticated
@@ -121,11 +125,13 @@ of the last successful preview. The browser requests a new image only when that 
 changes. A slow HTTP reader retains its immutable image while processing continues.
 If encoding fails, progress displays a warning and the previous preview remains available.
 
-The preview remains available after completion, cancellation or failure until a new job
+With `save_preview: true`, the preview remains available after completion, cancellation or failure until a new job
 starts or the service exits. Earlier jobs have their own results and exports; their live
 preview URLs return 404 after eviction. For completed runs and runs cancelled after
 processing frames, the archive includes the last successfully encoded preview, if any,
-as `preview.jpg`. The report records its source frame. No standalone JPEG is written
+as `preview.jpg`. With `save_preview: false`, live publication remains available during
+processing, then the in-memory snapshot is released and no JPEG is archived.
+The report records the last sampled source frame and whether it was saved. No standalone JPEG is written
 for live preview publication. This avoids the Windows sharing violation that previously
 occurred when replacing an open `preview.jpg` during an HTTP response.
 

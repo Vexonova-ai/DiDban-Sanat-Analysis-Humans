@@ -35,7 +35,16 @@ def test_configuration_defaults() -> None:
         },
         "fashion": {"model": "mattmdjaga/segformer_b2_clothes", "device": "auto", "enabled": True},
         "pipeline": {"workers": 3, "queue_size": 8, "execution_mode": "threaded"},
-        "storage": {"output_dir": "outputs/", "save_masks": True, "save_json": True},
+        "storage": {
+            "output_dir": "outputs/",
+            "save_masks": True,
+            "save_json": True,
+            "save_crops": True,
+            "save_overlays": True,
+            "save_preview": True,
+            "save_video": True,
+            "retain_uploads": True,
+        },
     }
     assert RunOptions.from_yaml(path) == RunOptions()
 
@@ -56,6 +65,14 @@ def test_yaml_overrides_runtime_settings(tmp_path):
                 },
                 "fashion": {"enabled": False},
                 "pipeline": {"queue_size": 2, "execution_mode": "sequential"},
+                "storage": {
+                    "save_masks": False,
+                    "save_crops": False,
+                    "save_overlays": False,
+                    "save_preview": False,
+                    "save_video": False,
+                    "retain_uploads": False,
+                },
             }
         ),
         encoding="utf-8",
@@ -74,6 +91,12 @@ def test_yaml_overrides_runtime_settings(tmp_path):
         fashion_enabled=False,
         queue_size=2,
         execution_mode="sequential",
+        save_masks=False,
+        save_crops=False,
+        save_overlays=False,
+        save_preview=False,
+        export_video=False,
+        retain_uploads=False,
     )
 
 

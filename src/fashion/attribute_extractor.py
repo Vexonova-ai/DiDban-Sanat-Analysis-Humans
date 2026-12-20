@@ -3,6 +3,7 @@
 import numpy as np
 
 from src.core.exceptions import InvalidFrameError
+from src.fashion.categories import is_garment
 
 
 class AttributeExtractor:
@@ -73,7 +74,7 @@ class AttributeExtractor:
 
             attributes[f"{label}_present"] = is_present
             attributes[f"{label}_coverage"] = coverage
-            if self.colors:
+            if self.colors and is_garment(label):
                 attributes[f"{label}_color"] = self._color(image[mask])
 
         return attributes
@@ -85,27 +86,29 @@ class AttributeExtractor:
         import cv2
 
         hsv = cv2.cvtColor(pixels.reshape(-1, 1, 3), cv2.COLOR_BGR2HSV).reshape(-1, 3)
-        votes = np.full(len(pixels), 10, dtype=np.int64)
-        dark = hsv[:, 2] < 50
-        neutral = hsv[:, 1] < 40
-        votes[dark] = 8
-        votes[~dark & neutral & (hsv[:, 2] >= 200)] = 9
-        chromatic = ~dark & ~neutral
-        votes[chromatic] = ((hsv[chromatic, 0].astype(int) + 10) % 180) // 20
+        hue, saturation, value = hsv.T
+        # OpenCV hue is 0–179. Use explicit intervals, with a red wraparound.
         names = [
             "red",
             "orange",
             "yellow",
             "green",
-            "green",
             "cyan",
             "blue",
             "purple",
+            "pink",
+            "brown",
             "black",
             "white",
             "gray",
         ]
-        # The last hue bin wraps around magenta, not the achromatic black bin.
-        votes[chromatic & (votes == 8)] = 11
-        names.append("pink")
+        votes = np.full(len(pixels), 11, dtype=np.int64)
+        dark = value < 50
+        neutral = saturation < 40
+        votes[dark] = 9
+        votes[~dark & neutral & (value >= 200)] = 10
+        chromatic = ~dark & ~neutral
+        hue_bins = np.digitize(hue[chromatic], [10, 24, 35, 85, 100, 130, 150, 170])
+        votes[chromatic] = np.where(hue_bins == 8, 0, hue_bins)
+        votes[chromatic & (hue >= 10) & (hue < 35) & (value < 150)] = 8
         return names[int(np.bincount(votes, minlength=len(names)).argmax())]

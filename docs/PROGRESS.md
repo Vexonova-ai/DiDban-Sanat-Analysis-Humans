@@ -9,8 +9,8 @@
 | 2 - Pipeline performance and architecture | Completed |
 | 3 - Standalone CLI and visualization | Completed |
 | 4 - Benchmarking and profiling | Completed |
-| 5 - Fashion analysis and structured results | Awaiting authorization |
-| 6 - Dashboard redesign and optimization | Pending |
+| 5 - Fashion analysis and structured results | Completed |
+| 6 - Dashboard redesign and optimization | Awaiting authorization |
 | 7 - Testing and integration | Pending |
 | 8 - README and documentation | Pending |
 
@@ -649,3 +649,142 @@ Phase 5 - fashion analysis and structured outputs. Await authorization.
 Phase 4 implementation commit: `00d5668da031bfb20fe737bce698ad207129fb91`
 (`feat(benchmark): profile shared pipeline and compare execution modes`). A subsequent
 progress-only commit records this reference. Both commits are local.
+
+## Phase 5 checkpoint - Fashion analysis and structured results
+
+### Completed work
+
+- Reused the existing pretrained SegFormer model, label map and crop-sized Boolean
+  mask extraction. Added one stable category palette for selected crop overlays and
+  exact-source-frame annotated video. Validated source person ID, frame ID, timestamp,
+  bbox, crop dimensions, disjoint masks and category coverage before persistence.
+- Improved masked dominant-color estimation with explicit hue intervals and red
+  wraparound, dark/neutral handling and a brown bin. Colors remain coarse appearance
+  heuristics. The supported ATR garment/accessory labels receive colors; human body
+  parsing regions retain masks and coverage without body-color attributes.
+- Added anonymous session UUIDs and metadata for every observed person, with
+  first/last frame and timestamp, observation count, tracker IDs, confirmation source
+  frame/bbox/time, separate confirmation trigger and optional fashion result. The
+  selected source crop and mask metadata always stay together. The original passive
+  shared schemas and ABC signatures are preserved.
+- Added `persons.json`, `persons.csv`, `categories.csv` and `aggregates.csv`; the
+  report contains the aggregates and export names, and the archive includes them.
+  Existing flat attributes, session JSONL records and root-relative lossless PNG mask
+  references remain compatible. Category records include actual mask pixel counts,
+  coverage, presence, garment classification, optional color and retained mask path.
+- Added category prevalence, present-person mean coverage, per-category color counts,
+  aggregate garment color counts and distinct-person color counts. Analyzed identities,
+  including all-background results, form the category/person prevalence denominator.
+  Garment color counts use present category/person observations, whereas person-color
+  counts deduplicate each color per analyzed identity. Below-threshold predictions
+  remain visible with zero present count. Unconfirmed and fashion-disabled people
+  remain in session metadata outside the analyzed-person denominator.
+- Added independent mask, crop, overlay, preview and video retention options, CLI
+  `--metadata-only`, and optional dashboard upload removal. Existing default retention
+  is preserved. Metadata-only mode leaves no retained images or annotated video;
+  image paths are null or absent, the bounded live preview remains in memory during
+  processing and is released at terminal state. CLI source videos are untouched.
+- Added rollback for ordinary mask/crop/JSONL write failure, including truncation of
+  an incomplete append without discarding earlier records. Structured exports remove
+  incomplete files on write errors. The result archive is built in a unique temporary
+  file and published only after closing successfully. Cancellation finalizes completed
+  frame outputs; failed processing attempts to preserve prior valid records and export
+  partial metadata marked `failed`. Authenticated structured dashboard artifact routes
+  serve finalized session files and the existing gallery accommodates omitted images.
+
+### Modified files
+
+- `src/fashion/categories.py`, `src/fashion/attribute_extractor.py` - stable category
+  palette, garment classification and improved HSV appearance estimation.
+- `src/storage/session_results.py`, `src/storage/repository.py`, `src/storage/mask_storage.py`,
+  `src/storage/renderer.py` - anonymous metadata, structured exports and aggregates,
+  source-frame validation, rollback, optional artifact retention and consistent rendering.
+- `configs/pipeline.yaml`, `src/pipeline/configuration.py`, `src/pipeline/video_runner.py`,
+  `src/pipeline/preview.py` - shared retention policy and runner integration/finalization.
+- `scripts/analyze_video.py`, `scripts/dashboard.py`, `src/pipeline/dashboard.py`,
+  `src/pipeline/dashboard.html` - metadata-only and individual retention flags, owned
+  upload cleanup, structured artifact serving and compatible gallery behavior.
+- `tests/unit/fashion/test_guide_conformance.py`, `tests/unit/storage/test_session_results.py`,
+  `tests/unit/test_configuration.py`, `tests/unit/test_dashboard.py`,
+  `tests/integration/test_video_runner.py` - color, validation, multi-person alignment,
+  aggregate, retention, rollback, cancellation and failure regression coverage.
+- `docs/fashion.md`, `docs/storage.md`, `docs/dashboard.md`, `docs/cli.md`,
+  `docs/PROGRESS.md` - field definitions, retention, real validation and checkpoint.
+
+### Technical decisions
+
+- Preserve the one-confirmation, one-fashion-inference policy per anonymous identity.
+  No segmentation mask is carried onto a later frame. Historical crop/overlay and
+  coverage results retain the selected source frame, bbox and timestamp. Confirmation
+  frame is separately recorded. Periodic fashion refresh remains unimplemented.
+- The checkpoint label spelling is preserved. Garment/accessory classification uses
+  recognized ATR garment labels; body parsing masks retain coverage but contribute no
+  garment colors or garment statistics. Mask coverage is the fraction of selected crop
+  pixels, not model confidence. Categories below the existing presence threshold are
+  still observable in metadata and masks, but excluded from present garment totals.
+- Separate image retention from required structured metadata. `storage.save_masks`,
+  `save_crops`, `save_overlays`, `save_preview`, `save_video` and `retain_uploads` are
+  configurable. CLI `--metadata-only` overrides all retained image/video options;
+  individual `--no-save-*` flags and `--no-export` are also available. Server-generated
+  dashboard uploads are discarded only when configured; unfinished registered uploads
+  are cleaned on orderly shutdown, and cleanup errors surface explicitly.
+- Sessions remain anonymous and independent. No image, mask array or embedding is kept
+  in the session analytics metadata; retained paths refer only to committed artifacts.
+  Existing `session` JSONL field continues to name the mask directory; new `session_id`
+  is the unique session UUID shared across exports. CSV uses the same session/person/
+  source-frame association. Exports are generated outside the shared inference schemas.
+
+### Real pretrained model smoke
+
+Local pinned SegFormer was run on CUDA with `local_files_only=True` using a generated
+180×240 nonpersonal drawing with a red upper region, blue lower regions and black
+shoes. The actual model emitted the following foreground masks in this run:
+
+| Category | Selected crop coverage | Present | Estimated color |
+| --- | ---: | --- | --- |
+| Upper-clothes | 12.57% | Yes | Red |
+| Pants | 12.52% | Yes | Blue |
+| Left-shoe | 1.15% | Yes | Black |
+| Right-shoe | 0.86% | No | Black |
+
+The output masks had the original crop dimensions, Boolean dtype and disjoint regions.
+The synthetic anonymous source selected frame 0, with confirmation trigger frame 14.
+Actual PNG/JPEG persistence, JSONL, JSON, CSV and aggregates were verified. Three
+present garments were counted, and the below-threshold right-shoe region retained its
+coverage and predicted color without contributing to present-garment statistics.
+The generated input and temporary artifacts were cleaned up. Transformers emitted
+the existing slow-image-processor and ignored `reduce_labels` warnings; inference
+completed with the documented pinned checkpoint and no downloads. These are actual
+synthetic runtime outputs, with real-person accuracy still unverified.
+
+### Validation commands and actual results
+
+| Check | Actual result |
+| --- | --- |
+| `uv run --no-sync pytest -q -o addopts= tests/unit/fashion tests/unit/storage tests/unit/test_configuration.py tests/unit/test_dashboard.py tests/integration/test_video_runner.py` | Final run: 162 passed in 16.47 seconds. A preceding run had 161 passes and one transient Windows connection-abort (`WinError 10053`) in the existing cross-origin rejection test; the isolated retry and final rerun passed. |
+| `uv run --no-sync pytest -q` | 545 passed, 2 opt-in pretrained tests skipped in 28.42 seconds; 100% measured `src.core` coverage. |
+| Same targeted pytest command with `UV_PROJECT_ENVIRONMENT=.venv-ci` | 161 passed, 1 tensor-dependent test skipped in 14.86 seconds in the existing lightweight environment. |
+| Real offline CUDA SegFormer smoke, generated crop, source frame 0 and trigger 14 | Passed; four real masks, verified image/mask/structured artifacts and aggregate denominators. |
+| `uv run --no-sync ruff check .` | All checks passed. |
+| `uv run --no-sync ruff format --check .` | 102 files already formatted. |
+| `node --check` on the extracted inline script in `dashboard.html` | Passed. |
+| `git diff --check` | Passed. |
+
+### Remaining issues
+
+- Real person-video segmentation accuracy, tracked identity stability and color quality
+  under diverse lighting require authorized labeled footage. The segmentation model
+  remains unchanged; its predicted regions can be incomplete or include another person
+  within a crop. Periodic clothing refresh remains pending.
+- Dashboard redesign, richer analytics views and telemetry presentation remain Phase 6
+  work. The current gallery/ZIP works with metadata-only sessions and new exports.
+- Filesystem/power failure during rollback can still leave incomplete artifacts, and an
+  abrupt service shutdown may interrupt optional upload cleanup. Review failed sessions.
+
+### Next phase
+
+Phase 6 - dashboard redesign and optimization. Await authorization.
+
+### Commit reference
+
+The Phase 5 implementation commit hash will be recorded after the local commit is created.

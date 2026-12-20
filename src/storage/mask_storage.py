@@ -14,9 +14,14 @@ from src.core.schemas import FashionResult
 class MaskStorage:
     """Reserve a unique session directory and save immutable mask batches."""
 
-    def __init__(self, root: str | Path, session_id: str | None = None) -> None:
+    def __init__(
+        self, root: str | Path, session_id: str | None = None, *, retain: bool = True
+    ) -> None:
         self.root = Path(root).resolve()
         self.session_id = session_id or uuid4().hex
+        if type(retain) is not bool:
+            raise StorageError("Mask retention must be Boolean.")
+        self.retain = retain
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", self.session_id):
             raise StorageError("Session ID must be a safe identifier.")
         try:
@@ -47,6 +52,8 @@ class MaskStorage:
             if shape is not None and shape != mask.shape:
                 raise StorageError("All masks must share the selected crop dimensions.")
             shape = mask.shape
+            if not self.retain:
+                continue
             try:
                 ok, data = cv2.imencode(".png", mask.astype(np.uint8) * 255)
                 if not ok:
@@ -68,7 +75,8 @@ class MaskStorage:
                 path = folder / (hashlib.sha256(label.encode()).hexdigest() + ".png")
                 with path.open("xb") as stream:
                     written.append(path)
-                    stream.write(data)
+                    if stream.write(data) != len(data):
+                        raise OSError("Incomplete mask write")
                 paths[label] = path.relative_to(self.root).as_posix()
             return paths
         except OSError as error:
@@ -76,3 +84,13 @@ class MaskStorage:
                 path.unlink(missing_ok=True)
             folder.rmdir()
             raise StorageError("Cannot write mask files.") from error
+
+    def rollback(self, result: FashionResult, paths: dict[str, str]) -> None:
+        """Remove only the files and directory reserved by a successful save."""
+        folder = self.session_dir / str(result.person_id) / str(result.frame_id)
+        for label, relative in paths.items():
+            path = folder / (hashlib.sha256(label.encode()).hexdigest() + ".png")
+            if path.relative_to(self.root).as_posix() != relative:
+                raise StorageError("Cannot roll back a mask outside its reserved frame directory.")
+            path.unlink(missing_ok=True)
+        folder.rmdir()

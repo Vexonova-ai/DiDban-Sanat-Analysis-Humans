@@ -53,3 +53,8 @@ class PreviewStore:
         """Return the latest complete image, or None before the first publication."""
         with self._lock:
             return self._latest
+
+    def clear(self) -> None:
+        """Release the retained preview at the end of a non-retaining session."""
+        with self._lock:
+            self._latest = None

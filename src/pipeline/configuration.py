@@ -28,6 +28,11 @@ class RunOptions:
     execution_mode: str = "threaded"
     export_video: bool = True
     video_format: str = "webm"
+    save_masks: bool = True
+    save_crops: bool = True
+    save_overlays: bool = True
+    save_preview: bool = True
+    retain_uploads: bool = True
 
     def __post_init__(self) -> None:
         if self.max_frames is not None and (
@@ -63,6 +68,9 @@ class RunOptions:
             raise ValueError("execution_mode must be threaded or sequential")
         if type(self.export_video) is not bool or self.video_format not in ("webm", "avi"):
             raise ValueError("Choose a Boolean export option and WebM or AVI format")
+        for name in ("save_masks", "save_crops", "save_overlays", "save_preview", "retain_uploads"):
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(f"{name} must be Boolean")
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> "RunOptions":
@@ -76,13 +84,14 @@ class RunOptions:
             raise ValueError("Pipeline configuration must be a mapping")
         defaults = cls()
         sections: dict[str, dict] = {}
-        for name in ("detection", "tracking", "buffer", "fashion", "pipeline"):
+        for name in ("detection", "tracking", "buffer", "fashion", "pipeline", "storage"):
             section = config.get(name, {})
             if not isinstance(section, dict):
                 raise ValueError(f"Configuration section {name} must be a mapping")
             sections[name] = section
         detection, tracking = sections["detection"], sections["tracking"]
         buffer, fashion, pipeline = sections["buffer"], sections["fashion"], sections["pipeline"]
+        storage = sections["storage"]
         if type(pipeline.get("workers", 3)) is not int or pipeline.get("workers", 3) != 3:
             raise ValueError("The threaded pipeline requires three workers")
         if tracking.get("algorithm", "bytetrack") != "bytetrack":
@@ -107,6 +116,12 @@ class RunOptions:
             use_reid=tracking.get("use_reid", defaults.use_reid),
             fashion_enabled=fashion.get("enabled", defaults.fashion_enabled),
             execution_mode=pipeline.get("execution_mode", defaults.execution_mode),
+            export_video=storage.get("save_video", defaults.export_video),
+            save_masks=storage.get("save_masks", defaults.save_masks),
+            save_crops=storage.get("save_crops", defaults.save_crops),
+            save_overlays=storage.get("save_overlays", defaults.save_overlays),
+            save_preview=storage.get("save_preview", defaults.save_preview),
+            retain_uploads=storage.get("retain_uploads", defaults.retain_uploads),
         )
 
 

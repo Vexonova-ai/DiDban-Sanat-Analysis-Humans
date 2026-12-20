@@ -4,6 +4,7 @@ import numpy as np
 
 from src.core.exceptions import InvalidFrameError
 from src.core.schemas import FashionResult, FrameData, TrackedPerson
+from src.fashion.categories import paint_masks
 
 
 class VideoRenderer:
@@ -45,12 +46,10 @@ class VideoRenderer:
             seen.add(result.person_id)
             x1, y1, x2, y2 = by_person[result.person_id].bbox
             roi = output[y1:y2, x1:x2]
-            union = np.zeros(roi.shape[:2], dtype=bool)
             for mask in result.masks.values():
                 if mask.dtype != np.bool_ or mask.shape != roi.shape[:2]:
                     raise InvalidFrameError("Mask dimensions must match the tracked crop.")
-                union |= mask
-            roi[union] = ((roi[union].astype(float) + [0, 255, 0]) / 2).astype(np.uint8)
+            paint_masks(roi, result.masks)
         for track in tracks:
             x1, y1, x2, y2 = track.bbox
             cv2.rectangle(output, (x1, y1), (x2 - 1, y2 - 1), (0, 255, 0), 1)

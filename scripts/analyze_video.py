@@ -92,6 +92,11 @@ def build_parser(*, legacy: bool = False, benchmark: bool = False) -> argparse.A
     parser.add_argument("--reid-refresh-frames", type=int)
     parser.add_argument("--no-reid", action="store_true", help="Use ByteTrack-only session IDs")
     parser.add_argument("--no-fashion", action="store_true", help="Disable clothing inference")
+    for name in ("masks", "crops", "overlays", "preview"):
+        parser.add_argument(f"--save-{name}", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument(
+        "--metadata-only", action="store_true", help="Disable all retained image/video artifacts"
+    )
     return parser
 
 
@@ -108,6 +113,10 @@ def load_run_options(args: argparse.Namespace) -> tuple[ModelPaths, RunOptions]:
         "buffer_ttl_seconds": args.buffer_ttl,
         "min_sharpness": args.min_sharpness,
         "reid_refresh_frames": args.reid_refresh_frames,
+        "save_masks": args.save_masks,
+        "save_crops": args.save_crops,
+        "save_overlays": args.save_overlays,
+        "save_preview": args.save_preview,
     }
     options = replace(
         defaults,
@@ -119,6 +128,15 @@ def load_run_options(args: argparse.Namespace) -> tuple[ModelPaths, RunOptions]:
         use_reid=defaults.use_reid and not args.no_reid,
         fashion_enabled=defaults.fashion_enabled and not args.no_fashion,
     )
+    if args.metadata_only:
+        options = replace(
+            options,
+            export_video=False,
+            save_masks=False,
+            save_crops=False,
+            save_overlays=False,
+            save_preview=False,
+        )
     required = [args.video, args.detector_weights]
     if options.use_reid:
         required.append(args.reid_weights)

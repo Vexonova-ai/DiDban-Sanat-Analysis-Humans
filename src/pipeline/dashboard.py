@@ -136,15 +136,46 @@ class JobManager:
             result = self.runner.run(
                 video, self.root / key, options, emit, cancel, preview_store=preview_store
             )
-            emit(result)
         except BaseException as error:
-            emit(
-                {
-                    "state": "failed",
-                    "phase": "Analysis failed",
-                    "error": str(error) or type(error).__name__,
-                }
-            )
+            result = {
+                "state": "failed",
+                "phase": "Analysis failed",
+                "error": str(error) or type(error).__name__,
+            }
+        if not options.retain_uploads:
+            try:
+                result["upload_retained"] = not self._discard_upload(video)
+            except OSError as error:
+                result["upload_retained"] = True
+                result["retention_warning"] = f"Could not remove the uploaded video: {error}"
+        if not options.save_preview:
+            preview_store.clear()
+        emit(result)
+
+    def _discard_upload(self, path: Path) -> bool:
+        """Remove only server-generated upload files and revoke their registration."""
+        if path.parent.resolve() != (self.root / "uploads").resolve() or not re.fullmatch(
+            r"[a-f0-9]{32}\.video", path.name
+        ):
+            return False
+        path.unlink(missing_ok=True)
+        with self.lock:
+            for key in [key for key, registered in self.uploads.items() if registered == path]:
+                del self.uploads[key]
+        return True
+
+    def cleanup_uploads(self) -> list[str]:
+        """Remove unused registered uploads at shutdown when retention is disabled."""
+        warnings = []
+        if not self.defaults.retain_uploads:
+            with self.lock:
+                uploads = list(self.uploads.values())
+            for path in uploads:
+                try:
+                    self._discard_upload(path)
+                except OSError as error:
+                    warnings.append(f"Could not remove uploaded video: {error}")
+        return warnings
 
     def snapshot(self, key: str) -> dict:
         """Return a detached snapshot so readers cannot mutate running state."""
@@ -256,14 +287,27 @@ class DashboardHandler(BaseHTTPRequestHandler):
             elif re.fullmatch(r"/api/jobs/[a-f0-9]{32}", path):
                 self._json(self.server.manager.snapshot(path.rsplit("/", 1)[1]))
             elif re.fullmatch(
-                r"/artifacts/[a-f0-9]{32}/(preview\.jpg|annotated\.webm|report\.json|results\.zip|person-\d+(-source)?\.jpg)",
+                r"/artifacts/[a-f0-9]{32}/(preview\.jpg|annotated\.webm|report\.json|results\.zip|persons\.json|persons\.csv|categories\.csv|aggregates\.csv|person-\d+(-source)?\.jpg)",
                 path,
             ):
                 _, _, key, name = path.split("/")
                 if name == "preview.jpg":
                     self._preview_response(self.server.manager.preview(key))
                 else:
-                    self.server.manager.snapshot(key)
+                    status = self.server.manager.snapshot(key)
+                    if (
+                        name
+                        in {
+                            "persons.json",
+                            "persons.csv",
+                            "categories.csv",
+                            "aggregates.csv",
+                            "report.json",
+                            "results.zip",
+                        }
+                        and status["state"] == "running"
+                    ):
+                        raise FileNotFoundError(name)
                     self._file(self.server.manager.root / key / name)
             else:
                 self._json({"error": "Not found"}, 404)

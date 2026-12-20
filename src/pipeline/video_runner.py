@@ -8,8 +8,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from threading import Event, Lock
 from time import perf_counter
+from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
-from zlib import crc32
 
 import numpy as np
 
@@ -104,6 +104,7 @@ class VideoRunner:
         from src.storage.mask_storage import MaskStorage
         from src.storage.renderer import VideoRenderer
         from src.storage.repository import DataStorage
+        from src.storage.session_results import SessionResults
         from src.tracking.identity_manager import IdentityConfig, IdentityManager
         from src.tracking.person_tracker import ByteTrackConfig, PersonTracker
         from src.tracking.reid_model import ReIDConfig, ReIDModel
@@ -229,7 +230,12 @@ class VideoRunner:
                 max_pending=options.buffer_max_pending,
             ),
         )
-        storage = DataStorage(root, MaskStorage(root, "records"))
+        session = SessionResults(root)
+        storage = DataStorage(
+            root,
+            MaskStorage(root, "records", retain=options.save_masks),
+            session_id=session.session_id,
+        )
         renderer = VideoRenderer()
         writer = None
         video_name = f"annotated.{options.video_format}"
@@ -308,6 +314,7 @@ class VideoRunner:
                         raise PipelineError("Tracked frames must be contiguous and ordered")
                     step = perf_counter()
                     seen.update(track.person_id for track in tracks)
+                    session.observe(frame, tracks)
                     tracked_observations += len(tracks)
                     confirmed_count += len(confirmed)
                     confirmations.extend(
@@ -316,8 +323,9 @@ class VideoRunner:
                     )
                     current_masks = []
                     for person in confirmed:
+                        session.confirm(person, frame, tracks)
                         if fashion is None:
-                            break
+                            continue
                         with (
                             profiler.measure("fashion", inference=True)
                             if profiler
@@ -325,36 +333,15 @@ class VideoRunner:
                         ):
                             parsed = fashion.predict(person)
                         with profiler.measure("storage") if profiler else nullcontext():
-                            storage.save(parsed)
-                            overlay = person.image.copy()
-                            mask_colors = {}
-                            for label, mask in parsed.masks.items():
-                                seed = crc32(label.encode("utf-8"))
-                                color = tuple(
-                                    60 + ((seed >> shift) & 255) % 160 for shift in (0, 8, 16)
-                                )
-                                mask_colors[label] = list(reversed(color))
-                                overlay[mask] = (
-                                    overlay[mask] * 0.6 + np.asarray(color) * 0.4
-                                ).astype(np.uint8)
-                            source_name = f"person-{person.person_id}-source.jpg"
-                            if not cv2.imwrite(str(root / source_name), person.image):
-                                raise OSError("Cannot save the selected source crop")
-                            image_name = f"person-{person.person_id}.jpg"
-                            if not cv2.imwrite(str(root / image_name), overlay):
-                                raise OSError("Cannot save a result preview")
-                            results.append(
-                                {
-                                    "person_id": person.person_id,
-                                    "frame_id": person.frame_id,
-                                    "timestamp": person.timestamp,
-                                    "image": image_name,
-                                    "source_image": source_name,
-                                    "mask_colors": mask_colors,
-                                    "attributes": parsed.attributes,
-                                    "labels": list(parsed.masks),
-                                }
+                            result = storage.save_person(
+                                parsed,
+                                person,
+                                frame.frame_id,
+                                save_crop=options.save_crops,
+                                save_overlay=options.save_overlays,
                             )
+                            session.analyze(result)
+                            results.append(result)
                         if person.frame_id == frame.frame_id:
                             current_masks.append(parsed)
                     with profiler.measure("render") if profiler else nullcontext():
@@ -436,10 +423,16 @@ class VideoRunner:
                 raise ValueError("The video contains no decodable frames")
             if profiler is not None:
                 profiler.end_processing()
-        except BaseException:
+        except BaseException as error:
             # A failed inference may leave a cached native model in an unusable state.
             self._inference = None
             self._inference_key = None
+            try:
+                session.export("failed", frames)
+            except Exception as export_error:
+                error.add_note(f"Could not export partial metadata: {export_error}")
+            if not options.save_preview:
+                preview_store.clear()
             raise
         finally:
             try:
@@ -484,6 +477,8 @@ class VideoRunner:
             "confirmed": confirmed_count,
             "confirmations": confirmations,
             "results": results,
+            "session_id": session.session_id,
+            "aggregates": session.aggregates(),
             "input_fps": fps,
             "elapsed": elapsed,
             "elapsed_seconds": elapsed,
@@ -494,17 +489,40 @@ class VideoRunner:
             "processing_fps": frames / elapsed if elapsed else 0,
             "video": video_name if options.export_video and frames else None,
             "preview_frame": latest.frame_id if latest is not None else None,
+            "preview_saved": options.save_preview and latest is not None,
             "preview_warning": preview_warning,
             "limitations": "Anonymous IDs and heuristic colors; accuracy needs labeled video.",
             "options": asdict(options),
             **settings_status,
         }
-        (root / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-        with ZipFile(root / "results.zip", "w", ZIP_DEFLATED) as archive:
-            for path in root.rglob("*"):
-                if path.is_file() and path.name != "results.zip":
-                    archive.write(path, path.relative_to(root))
-            if latest is not None:
-                archive.writestr("preview.jpg", latest.jpeg)
+        report_path = root / "report.json"
+        archive_path = root / "results.zip"
+        temporary_archive = root / f"results-{uuid4().hex}.tmp"
+        report_created = False
+        archive_created = False
+        try:
+            report["exports"] = session.export(report["state"], frames)
+            if archive_path.exists():
+                raise FileExistsError("Session results archive already exists")
+            with report_path.open("x", encoding="utf-8") as stream:
+                report_created = True
+                json.dump(report, stream, indent=2, allow_nan=False)
+            with ZipFile(temporary_archive, "x", ZIP_DEFLATED) as archive:
+                archive_created = True
+                for path in root.rglob("*"):
+                    if path.is_file() and path != temporary_archive:
+                        archive.write(path, path.relative_to(root))
+                if latest is not None and options.save_preview:
+                    archive.writestr("preview.jpg", latest.jpeg)
+            temporary_archive.rename(archive_path)
+        except BaseException:
+            if archive_created:
+                temporary_archive.unlink(missing_ok=True)
+            if report_created:
+                report_path.unlink(missing_ok=True)
+            raise
+        finally:
+            if not options.save_preview:
+                preview_store.clear()
         report["download"] = "results.zip"
         return report

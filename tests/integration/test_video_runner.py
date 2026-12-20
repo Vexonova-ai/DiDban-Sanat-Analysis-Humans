@@ -13,6 +13,7 @@ from scripts.analyze_video import main as analyze_main
 from scripts.benchmark import main as benchmark_main
 from scripts.check_tracking import main as tracking_main
 from src.core.schemas import Detection, FashionResult
+from src.fashion.attribute_extractor import AttributeExtractor
 from src.pipeline.benchmark import BenchmarkOptions, BenchmarkRunner
 from src.pipeline.dashboard import DashboardHandler, JobManager
 from src.pipeline.preview import PreviewStore
@@ -97,6 +98,102 @@ def test_full_run_creates_playable_video_report_and_archive(tmp_path, input_vide
     assert events[-1]["frames"] == 25
     assert (output / report["results"][0]["source_image"]).is_file()
     assert "Shirt" in report["results"][0]["mask_colors"]
+    with ZipFile(output / "results.zip") as archive:
+        assert {"persons.json", "persons.csv", "categories.csv", "aggregates.csv"} <= set(
+            archive.namelist()
+        )
+    document = json.loads((output / "persons.json").read_text())
+    assert document["session_id"] == report["session_id"] == record["session_id"]
+    assert document["persons"][0]["confirmation"]["frame_id"] == source_frame
+
+
+def test_metadata_only_cli_retains_no_image_artifacts(tmp_path, input_video):
+    output = tmp_path / "metadata"
+    assert (
+        analyze_main(
+            [
+                str(input_video),
+                "--detector-weights",
+                str(input_video),
+                "--reid-weights",
+                str(input_video),
+                "--device",
+                "cpu",
+                "--metadata-only",
+                "--output",
+                str(output),
+            ]
+        )
+        == 0
+    )
+    (session,) = output.iterdir()
+    report = json.loads((session / "report.json").read_text())
+    (result,) = report["results"]
+    assert report["video"] is None and not report["preview_saved"]
+    assert result["image"] is result["source_image"] is None and result["paths"] == {}
+    assert result["categories"][0]["mask_path"] is None
+    assert report["aggregates"]["analyzed_people"] == 1
+    image_suffixes = {".jpg", ".png", ".webm", ".avi"}
+    assert not any(path.suffix in image_suffixes for path in session.rglob("*"))
+    with ZipFile(session / "results.zip") as archive:
+        assert not any(name.endswith(tuple(image_suffixes)) for name in archive.namelist())
+        assert "persons.json" in archive.namelist() and "categories.csv" in archive.namelist()
+
+
+def test_two_people_keep_distinct_source_frames_crops_masks_and_colors(
+    tmp_path, input_video, monkeypatch
+):
+    class Detector(SyntheticDetector):
+        def detect(self, frame):
+            boxes = [(8, 8, 24, 32), (32, 8, 48, 32)]
+            return [
+                Detection(box, 0.9, frame.image[box[1] : box[3], box[0] : box[2]].copy())
+                for box in boxes
+            ]
+
+    class Fashion(SyntheticFashion):
+        def predict(self, person):
+            label = "Shirt" if person.bbox[0] < 30 else "Pants"
+            masks = {label: np.ones(person.image.shape[:2], dtype=bool)}
+            attrs = AttributeExtractor(colors=True).extract(person.image, masks)
+            return FashionResult(person.person_id, person.frame_id, masks, attrs)
+
+    monkeypatch.setattr("src.detection.person_detector.PersonDetector", Detector)
+    monkeypatch.setattr("src.fashion.fashion_model.FashionModel", Fashion)
+    source = tmp_path / "two.avi"
+    writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*"MJPG"), 30, (64, 48))
+    assert writer.isOpened()
+    frame = np.zeros((48, 64, 3), dtype=np.uint8)
+    frame[8:32, 8:24] = (0, 0, 255)
+    frame[8:32, 32:48] = (255, 0, 0)
+    for _ in range(25):
+        writer.write(frame)
+    writer.release()
+    output = tmp_path / "two-session"
+    report = VideoRunner(ModelPaths(input_video, input_video)).run(
+        source,
+        output,
+        RunOptions(device="cpu", use_reid=False, export_video=False),
+        lambda _: None,
+        Event(),
+    )
+    assert report["people"] == report["confirmed"] == 2
+    assert report["aggregates"]["garment_color_counts"] == {"blue": 1, "red": 1}
+    assert len({record["person_id"] for record in report["results"]}) == 2
+    for result in report["results"]:
+        (category,) = result["categories"]
+        color = "red" if result["bbox"][0] < 30 else "blue"
+        assert category["color"] == color and category["coverage"] == 1
+        assert result["frame_id"] < result["confirmation_frame_id"]
+        mask = cv2.imdecode(
+            np.frombuffer((output / category["mask_path"]).read_bytes(), np.uint8),
+            cv2.IMREAD_UNCHANGED,
+        )
+        assert mask.shape == (result["crop_height"], result["crop_width"]) and (mask == 255).all()
+    document = json.loads((output / "persons.json").read_text())
+    assert {person["person_id"] for person in document["persons"]} == {
+        record["person_id"] for record in report["results"]
+    }
 
 
 @pytest.mark.parametrize("export", [False, True])
@@ -382,6 +479,7 @@ def test_cancel_releases_writer_and_produces_partial_report(tmp_path, input_vide
     assert report["decoded_frames"] >= report["detected_frames"] >= report["tracked_frames"] >= 5
     assert report["abandoned_frames"] == report["decoded_frames"] - 5
     assert report["skipped_frames"] == 0
+    assert json.loads((output / "persons.json").read_text())["state"] == "cancelled"
     assert profiler.report()["latency_seconds"]["count"] == 5
     assert profiler.report()["frame_counts"]["abandoned"] == report["abandoned_frames"]
     with ZipFile(output / "results.zip") as archive:
@@ -535,7 +633,10 @@ def test_repeated_runs_reuse_models_without_reusing_identities(tmp_path, input_v
     models = runner._inference
     second = runner.run(input_video, tmp_path / "second", RunOptions(), lambda _: None, Event())
     assert runner._inference is models
-    assert first["results"] == second["results"]
+    assert first["results"][0]["session_id"] != second["results"][0]["session_id"]
+    assert {k: v for k, v in first["results"][0].items() if k != "session_id"} == {
+        k: v for k, v in second["results"][0].items() if k != "session_id"
+    }
     assert first["people"] == second["people"] == 1
     runner.run(input_video, tmp_path / "cuda", RunOptions(device="cuda"), lambda _: None, Event())
     assert runner._inference is models
@@ -566,7 +667,9 @@ def test_threaded_and_sequential_use_same_stages_and_confirmation_policy(tmp_pat
         record = report["results"][0]
         assert record["frame_id"] < 7
     assert threaded["queue_capacity"] == 1 and sequential["queue_capacity"] == 0
-    assert threaded["results"] == sequential["results"]
+    assert {k: v for k, v in threaded["results"][0].items() if k != "session_id"} == {
+        k: v for k, v in sequential["results"][0].items() if k != "session_id"
+    }
 
 
 def test_runtime_applies_model_options_and_reid_refresh(tmp_path, input_video, monkeypatch):
@@ -652,9 +755,37 @@ def test_inference_failure_invalidates_runtime_and_next_session_can_run(
     assert failed["failure_stage"] == "detection"
     assert failed["frame_counts"]["decoded"] == 8 and failed["frame_counts"]["detected"] == 7
     assert failed["timing_seconds"]["processing"] is None
+    assert json.loads((tmp_path / "failed" / "persons.json").read_text())["state"] == "failed"
     monkeypatch.setattr("src.detection.person_detector.PersonDetector", SyntheticDetector)
     report = runner.run(input_video, tmp_path / "retried", RunOptions(), lambda _: None, Event())
     assert report["frames"] == 25 and report["confirmed"] == 1
+
+
+def test_failure_after_confirmation_preserves_committed_structured_results(
+    tmp_path, input_video, monkeypatch
+):
+    class FailingDetector(SyntheticDetector):
+        def detect(self, frame):
+            if frame.frame_id == 22:
+                raise RuntimeError("detector failed late")
+            return super().detect(frame)
+
+    monkeypatch.setattr("src.detection.person_detector.PersonDetector", FailingDetector)
+    output = tmp_path / "failed-partial"
+    with pytest.raises(RuntimeError, match="failed late"):
+        VideoRunner(ModelPaths(input_video, input_video)).run(
+            input_video,
+            output,
+            RunOptions(device="cpu", execution_mode="sequential"),
+            lambda _: None,
+            Event(),
+        )
+    document = json.loads((output / "persons.json").read_text())
+    assert document["state"] == "failed" and document["processed_frames"] == 22
+    assert document["aggregates"]["analyzed_people"] == 1
+    result = document["persons"][0]["fashion"]
+    assert all((output / path).is_file() for path in result["paths"].values())
+    assert (output / result["image"]).is_file()
 
 
 def test_runtime_rejects_concurrent_sessions(tmp_path, input_video):

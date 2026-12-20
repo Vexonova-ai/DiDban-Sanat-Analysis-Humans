@@ -53,6 +53,26 @@ def test_upload_run_cancel_and_range_download(service):
     assert request(service, "GET", f"/artifacts/{key}/../../secret", headers=headers)[0] == 404
 
 
+def test_uploaded_video_is_removed_on_cancel_when_retention_disabled(tmp_path):
+    manager = JobManager(tmp_path, ControlledRunner(), RunOptions(retain_uploads=False))
+    with serve_dashboard(manager) as server:
+        headers = credentials(server)
+        code, _, body = request(server, "POST", "/api/uploads", b"video", headers)
+        assert code == 200
+        upload = json.loads(body)["upload_id"]
+        path = manager.uploads[upload]
+        payload = json.dumps({"upload_id": upload})
+        code, _, body = request(server, "POST", "/api/jobs", payload, headers)
+        assert code == 202
+        key = json.loads(body)["id"]
+        assert request(server, "POST", f"/api/jobs/{key}/cancel", "{}", headers)[0] == 200
+        manager.thread.join(5)
+        assert manager.snapshot(key)["state"] == "cancelled"
+        assert manager.snapshot(key)["upload_retained"] is False
+        assert not path.exists() and upload not in manager.uploads
+        assert request(server, "POST", "/api/jobs", payload, headers)[0] == 400
+
+
 def test_cross_origin_and_unauthenticated_requests_are_rejected(service):
     assert request(service, "GET", "/api/health")[0] == 403
     headers = credentials(service)

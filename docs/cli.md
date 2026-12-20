@@ -86,6 +86,11 @@ sequential/threaded comparisons, use [the benchmark command](benchmark.md).
 | `--image-size N` / `--confidence FLOAT` | Override detector inference settings. |
 | `--confirmation-frames N` / `--buffer-ttl SEC` / `--min-sharpness FLOAT` | Override confirmation/buffer quality settings. |
 | `--reid-refresh-frames N` | Override appearance refresh frequency. |
+| `--metadata-only` | Omit all retained image/video artifacts while preserving metadata. |
+| `--save-masks` / `--no-save-masks` | Override PNG mask retention. |
+| `--save-crops` / `--no-save-crops` | Override selected source crop retention. |
+| `--save-overlays` / `--no-save-overlays` | Override selected overlay retention. |
+| `--save-preview` / `--no-save-preview` | Override final archived preview retention. |
 
 The remaining stage settings follow [the runtime configuration guide](dashboard.md#runtime-configuration).
 The default confirmation count is 15 distinct valid observations. Local model files
@@ -95,11 +100,15 @@ are reported explicitly.
 ## Outputs and exit status
 
 Each run creates a unique `session-<id>` directory under `--output` with its report,
-session records and masks, selected crop images when fashion confirms a person, and
-the results ZIP archive. The archive can contain the final sampled preview JPEG.
+`persons.json`, `persons.csv`, `categories.csv`, `aggregates.csv`, session JSONL records,
+optional masks/crops/overlays, and the results ZIP archive. The archive can contain the
+final sampled preview JPEG.
 `--export` additionally writes `annotated.webm` or `annotated.avi` at the source FPS.
 Without export, the report's `video` field is null and no annotated video file is created.
-The current image retention behavior matches the shared runner. Keep session directories
+Use `--metadata-only` to disable retained images and video, or individual flags above
+to select image retention. CLI `--export` / `--no-export` controls video export independently
+of dashboard YAML settings; `--metadata-only` overrides all image/video flags. See
+[the storage guide](storage.md) for field definitions and retention. Keep session directories
 private and outside Git. On cancellation after processing starts, partial results and
 an optional partial video are finalized. Exit codes are 0 for completion, 130 for
 cooperative cancellation, 2 for invalid arguments/configuration, and 1 for runtime failure.

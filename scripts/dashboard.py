@@ -34,6 +34,8 @@ def main() -> None:
         server.server_close()
         if manager.thread is not None:
             manager.thread.join()
+        for warning in manager.cleanup_uploads():
+            print(warning, flush=True)
 
 
 if __name__ == "__main__":
