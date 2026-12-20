@@ -1086,4 +1086,6 @@ instruction and the established contribution workflow.
 
 ### Commit reference
 
-The Phase 8 documentation commit hash will be recorded following successful validation.
+Phase 8 documentation commit `f24507853eb093c64ccdf1b154056962c80a1130`
+(`docs: complete human analytics user and developer guide`). A subsequent progress-only
+commit records this reference. Both commits are local.
