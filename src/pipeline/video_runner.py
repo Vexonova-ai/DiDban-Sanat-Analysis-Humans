@@ -60,6 +60,10 @@ class VideoRunner:
         if not self._run_lock.acquire(blocking=False):
             raise RuntimeError("This inference runtime is already processing a video")
         try:
+            if preview_store is None:
+                preview_store = PreviewStore()
+            else:
+                preview_store.clear()
             if profiler is not None:
                 profiler.begin()
             try:
@@ -77,7 +81,11 @@ class VideoRunner:
                 if profiler is not None:
                     profiler.finish()
         finally:
-            self._run_lock.release()
+            try:
+                if preview_store is not None and not options.save_preview:
+                    preview_store.clear()
+            finally:
+                self._run_lock.release()
 
     def _run(
         self,
@@ -87,7 +95,7 @@ class VideoRunner:
         emit: Callable[[dict], None],
         cancel: Event,
         *,
-        preview_store: PreviewStore | None,
+        preview_store: PreviewStore,
         frame_sink: Callable[[np.ndarray, dict], float | None] | None,
         profiler: RunProfiler | None,
     ) -> dict:
@@ -111,8 +119,8 @@ class VideoRunner:
         from src.tracking.stage import TrackingStage
 
         root.mkdir(parents=True, exist_ok=True)
-        if preview_store is None:
-            preview_store = PreviewStore()
+        if any(root.iterdir()):
+            raise FileExistsError("Session output directory must be empty")
         probe = cv2.VideoCapture(str(video))
         try:
             fps, count = probe.get(cv2.CAP_PROP_FPS), probe.get(cv2.CAP_PROP_FRAME_COUNT)
@@ -240,6 +248,7 @@ class VideoRunner:
         writer = None
         video_name = f"annotated.{options.video_format}"
         seen, results, gallery = set(), [], []
+        aggregate_people = -1
         confirmations = []
         tracked_observations = 0
         display_wait_seconds = 0.0
@@ -422,7 +431,7 @@ class VideoRunner:
                                             "gallery": list(gallery),
                                             "aggregates": session.aggregates(),
                                         }
-                                        if confirmed or frames == 1
+                                        if confirmed or len(seen) != aggregate_people
                                         else {}
                                     ),
                                     "elapsed": elapsed,
@@ -430,6 +439,7 @@ class VideoRunner:
                                     "preview_warning": preview_warning,
                                 }
                             )
+                        aggregate_people = len(seen)
                     if profiler is not None:
                         profiler.completed(frame.frame_id)
             if frames == 0 and not cancel.is_set():
@@ -446,8 +456,6 @@ class VideoRunner:
                 session.export("failed", frames)
             except Exception as export_error:
                 error.add_note(f"Could not export partial metadata: {export_error}")
-            if not options.save_preview:
-                preview_store.clear()
             raise
         finally:
             try:
@@ -554,8 +562,5 @@ class VideoRunner:
             if report_created:
                 report_path.unlink(missing_ok=True)
             raise
-        finally:
-            if not options.save_preview:
-                preview_store.clear()
         report["download"] = "results.zip"
         return report

@@ -67,6 +67,7 @@ def input_video(tmp_path, monkeypatch):
 
 def test_full_run_creates_playable_video_report_and_archive(tmp_path, input_video):
     output = tmp_path / "run"
+    output.mkdir()
     events = []
     previews = PreviewStore()
     report = VideoRunner(ModelPaths(input_video, input_video)).run(
@@ -635,6 +636,77 @@ def test_invalid_video_fails_before_loading_models(tmp_path):
         VideoRunner(ModelPaths(invalid, invalid)).run(
             invalid, tmp_path / "bad", RunOptions(), lambda event: None, Event()
         )
+
+
+def test_nonempty_output_directory_cannot_include_unrelated_files(tmp_path, input_video):
+    output = tmp_path / "existing"
+    output.mkdir()
+    unrelated = output / "unrelated.txt"
+    unrelated.write_text("existing file", encoding="utf-8")
+    runner = VideoRunner(ModelPaths(input_video, input_video))
+    with pytest.raises(FileExistsError, match="output directory"):
+        runner.run(input_video, output, RunOptions(), lambda _: None, Event())
+    assert list(output.iterdir()) == [unrelated]
+    assert unrelated.read_text(encoding="utf-8") == "existing file"
+
+
+def test_reused_preview_is_cleared_on_pre_cancelled_session(tmp_path, input_video):
+    previews = PreviewStore()
+    runner = VideoRunner(ModelPaths(input_video, input_video))
+    runner.run(
+        input_video,
+        tmp_path / "first",
+        RunOptions(),
+        lambda _: None,
+        Event(),
+        preview_store=previews,
+    )
+    assert previews.snapshot() is not None
+    cancel = Event()
+    cancel.set()
+    report = runner.run(
+        input_video,
+        tmp_path / "second",
+        RunOptions(),
+        lambda _: None,
+        cancel,
+        preview_store=previews,
+    )
+    assert report["state"] == "cancelled" and report["frames"] == 0
+    assert previews.snapshot() is None
+
+
+def test_preview_retention_disabled_even_if_final_progress_fails(tmp_path, input_video):
+    previews = PreviewStore()
+
+    def emit(values):
+        if values.get("phase") == "Finalizing session artifacts":
+            assert previews.snapshot() is not None
+            raise RuntimeError("Progress callback failed")
+
+    runner = VideoRunner(ModelPaths(input_video, input_video))
+    with pytest.raises(RuntimeError, match="Progress callback failed"):
+        runner.run(
+            input_video,
+            tmp_path / "failed",
+            RunOptions(save_preview=False),
+            emit,
+            Event(),
+            preview_store=previews,
+        )
+    assert previews.snapshot() is None
+
+
+def test_live_aggregates_track_unconfirmed_people(tmp_path, input_video):
+    events = []
+    runner = VideoRunner(ModelPaths(input_video, input_video))
+    runner.run(input_video, tmp_path / "run", RunOptions(max_frames=10), events.append, Event())
+    status = {}
+    for event in events:
+        status.update(event)
+        if event.get("phase") == "Analyzing video":
+            assert status["aggregates"]["tracked_people"] == status["people"]
+    assert status["people"] == 1 and status["confirmed"] == 0
 
 
 def test_repeated_runs_reuse_models_without_reusing_identities(tmp_path, input_video, monkeypatch):

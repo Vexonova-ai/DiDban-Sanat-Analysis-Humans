@@ -4,12 +4,12 @@ import http.client
 import json
 import socket
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 
 import numpy as np
 import pytest
 
-from src.pipeline.dashboard import MAX_UPLOAD, JobManager, model_status
+from src.pipeline.dashboard import MAX_UPLOAD, DashboardHandler, JobManager, model_status
 from src.pipeline.video_runner import ModelPaths, RunOptions
 from tests.fixtures.dashboard_http import credentials, request, serve_dashboard
 
@@ -17,10 +17,14 @@ from tests.fixtures.dashboard_http import credentials, request, serve_dashboard
 class ControlledRunner:
     """Block until cancellation so concurrent requests can be tested reliably."""
 
+    def __init__(self):
+        self.ready = Event()
+
     def run(self, video, root, options, emit, cancel, *, preview_store=None):
         root.mkdir()
         (root / "annotated.webm").write_bytes(b"0123456789")
         emit({"frames": 5})
+        self.ready.set()
         assert cancel.wait(10)
         return {"state": "cancelled"}
 
@@ -41,6 +45,8 @@ def test_upload_run_cancel_and_range_download(service):
     code, _, body = request(service, "POST", "/api/jobs", payload, headers)
     assert code == 202
     key = json.loads(body)["id"]
+    assert service.manager.runner.ready.wait(5)
+    assert request(service, "GET", f"/artifacts/{key}/annotated.webm", headers=headers)[0] == 404
     assert request(service, "POST", "/api/jobs", payload, headers)[0] == 400
     code, _, body = request(service, "GET", "/api/jobs/" + key, headers=headers)
     assert code == 200 and json.loads(body)["state"] == "running"
@@ -80,6 +86,24 @@ def test_cross_origin_and_unauthenticated_requests_are_rejected(service):
     assert request(service, "POST", "/api/uploads", b"abc", headers)[0] == 403
     headers["Host"] = "attacker.example"
     assert request(service, "GET", "/", headers=headers)[0] == 403
+
+
+def test_windows_client_abort_does_not_escape_http_handler(service, monkeypatch):
+    headers = credentials(service)
+    error = Event()
+    respond = DashboardHandler._json
+
+    def disconnected(handler, data, code=200):
+        if handler.headers.get("X-Test-Disconnect"):
+            raise ConnectionAbortedError(10053, "Connection aborted by host software")
+        return respond(handler, data, code)
+
+    monkeypatch.setattr(DashboardHandler, "_json", disconnected)
+    monkeypatch.setattr(service, "handle_error", lambda *args: error.set())
+    with pytest.raises(http.client.RemoteDisconnected):
+        request(service, "GET", "/api/health", headers=dict(headers, **{"X-Test-Disconnect": "1"}))
+    assert request(service, "GET", "/api/health", headers=headers)[0] == 200
+    assert not error.is_set()
 
 
 def test_oversized_upload_and_invalid_settings(service):

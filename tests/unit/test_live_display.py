@@ -78,3 +78,33 @@ def test_live_display_exit_during_startup(monkeypatch, exit_method):
         return {"state": "cancelled"}
 
     assert LiveDisplay(cancel).run(process)["state"] == "cancelled"
+
+
+def test_live_cancel_releases_frame_enqueued_during_gui_wait(monkeypatch):
+    cancel, allow_present, queued = Event(), Event(), Event()
+    display = LiveDisplay(cancel)
+    put = display._frames.put_nowait
+
+    def put_and_signal(frame):
+        put(frame)
+        queued.set()
+
+    def exit_after_enqueue(_):
+        allow_present.set()
+        assert queued.wait(5)
+        return ord("q")
+
+    monkeypatch.setattr(display._frames, "put_nowait", put_and_signal)
+    monkeypatch.setattr(cv2, "namedWindow", lambda *args: None)
+    monkeypatch.setattr(cv2, "imshow", lambda *args: None)
+    monkeypatch.setattr(cv2, "waitKey", exit_after_enqueue)
+    monkeypatch.setattr(cv2, "getWindowProperty", lambda *args: 1)
+    monkeypatch.setattr(cv2, "destroyWindow", lambda _: None)
+
+    def process(present):
+        assert allow_present.wait(5)
+        assert present(np.zeros((64, 64, 3), dtype=np.uint8), {}) is None
+        return {"state": "cancelled"}
+
+    assert display.run(process)["state"] == "cancelled"
+    assert display._frames.empty()

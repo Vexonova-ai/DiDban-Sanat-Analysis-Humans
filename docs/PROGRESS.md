@@ -11,8 +11,8 @@
 | 4 - Benchmarking and profiling | Completed |
 | 5 - Fashion analysis and structured results | Completed |
 | 6 - Dashboard redesign and optimization | Completed |
-| 7 - Testing and integration | Awaiting authorization |
-| 8 - README and documentation | Pending |
+| 7 - Testing and integration | Completed |
+| 8 - README and documentation | Awaiting authorization |
 
 The detailed findings, phase scope and exit criteria are in [UPGRADE_PLAN.md](UPGRADE_PLAN.md).
 
@@ -873,3 +873,147 @@ Phase 7 - testing and integration. Await authorization.
 Phase 6 implementation commit `747a41cfed9bfe12bf2e9ea8e20f33d452767a9b`
 (`feat(dashboard): add responsive session analytics and live telemetry`). A subsequent
 progress-only commit records this reference. Both commits are local.
+
+## Phase 7 checkpoint - Testing and integration
+
+### Completed work
+
+- Reviewed the Phase 1–6 exit criteria, core contracts, pipeline concurrency, memory
+  ownership, Windows HTTP and OpenCV lifecycle, source-aligned outputs, and error paths.
+- Ran the baseline and final suites in the existing Windows inference environment and
+  lightweight CI-compatible environment. Ran the integration directory explicitly, Ruff
+  lint and format checks, JavaScript syntax validation, and Git diff validation.
+- Ran all four opt-in pretrained tests using local, offline YOLO, OSNet and cached
+  SegFormer weights. Added reproducible CPU/sequential and CUDA/threaded video tests based
+  on the locally installed Ultralytics sample image. No weight downloads or dependency
+  changes were required.
+- Exercised real-model standalone CLI export and metadata-only execution, a paired
+  benchmark, and a real dashboard HTTP upload/preview/gallery/export/cancel/restart
+  workflow. Validated generated video decoding, masks, category coverage, source frames,
+  session associations, CSV/JSON agreement, archive integrity and image retention.
+
+### Confirmed defects and corrections
+
+Seven focused regressions failed against the Phase 6 implementation before the corrections:
+
+| Area | Reproduced defect and correction |
+| --- | --- |
+| Output isolation | A nonempty output directory was accepted and its unrelated contents could be included in the session archive. The runner now rejects nonempty destinations before inference or output writes. Existing empty directories remain supported, and the storage layer still reserves its records directory exclusively. |
+| Preview session isolation | Reusing a preview store for a session cancelled before processing retained the previous session's JPEG. The runner clears a supplied store at the start of each accepted run. |
+| Preview retention | A failure in the final progress callback bypassed preview cleanup with retention disabled. Cleanup now occurs in the runner's outer finally block across all return and failure paths. |
+| Live aggregate accuracy | A new tracked identity could leave the live aggregate count stale until confirmation or completion. Aggregates refresh when identities are added or confirmed. |
+| OpenCV cancellation | Cancellation during GUI event waiting could retain the one queued, undisplayed image. The queue is drained after the inference executor joins. |
+| Artifact readiness | An incomplete annotated-video file could be requested during processing, including while its writer owned it on Windows. The HTTP handler now serves annotated output only after the job reaches a terminal state. Live JPEG and committed gallery delivery remain available. |
+| HTTP disconnects | The Windows connection-abort exception could escape the request handler and cause a server traceback, including outside the existing GET handling. The handler treats client disconnects/timeouts as ended exchanges; partial upload cleanup remains active. |
+
+### Integration review against the roadmap
+
+| Area | Evidence |
+| --- | --- |
+| Detection, tracking, buffer and fashion | Existing tests cover empty detections, invalid inputs and crops, multiple/lost tracks, invalid masks, ordered observations, duplicate confirmation, expiry/reset and inference failures. Real model tests reached valid 15-observation confirmations on CPU and CUDA. |
+| Pipeline and memory | Bounded transport tests verify order, overlap, full-queue backpressure, early exit, partial startup failure, producer failure and release of abandoned packet references. Repeated-run tests verify independent session IDs and identity/buffer reset while compatible model instances are reused. The new GUI and preview tests verify retained-image release on cancellation/failure. |
+| Standalone and output | Real headless CLI processed generated sample videos on both devices, tested annotated export and metadata-only retention. Structured results were checked against actual masks, images, timestamps, categories and archive contents. Display controls and cleanup were exercised by deterministic OpenCV tests. |
+| Benchmark | Real paired warm-up/measurement runs used the shared stages, identical source prefix and settings, explicit CUDA synchronization, actual fashion calls, latency distributions, frame counts, bounded queue statistics and resource samples. Temporary trial directories were removed. |
+| Dashboard and Windows | Actual Windows loopback HTTP tests exercised simultaneous slow preview reading, immutable JPEG versions, streamed and interrupted uploads, cancellation, upload cleanup, artifact range requests, incremental gallery data, and terminal export integrity. The real-model dashboard test completed and restarted a session with three positive clothing results. |
+
+### Modified files
+
+- `src/pipeline/video_runner.py`, `src/pipeline/dashboard.py`, `src/pipeline/live_display.py`
+- `tests/integration/test_video_runner.py`, `tests/integration/test_pretrained_tracking.py`
+- `tests/unit/test_dashboard.py`, `tests/unit/test_live_display.py`
+- `docs/PROGRESS.md`
+
+### Technical decisions
+
+- Preserved shared core schema fields, interface signatures, ordered stages, pretrained
+  components, the three-worker threaded path, sequential comparison path and configured
+  image retention. Fixes address reproduced failures without new features or dependencies.
+- Used the existing Python 3.12.16 environment with PyTorch 2.9.0+cu128, torchvision
+  0.24.0+cu128 and an available NVIDIA GeForce RTX 4050 Laptop GPU. Local pretrained
+  tests were run with `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`.
+- The video test input was generated from the Ultralytics package's bundled `bus.jpg`
+  with small deterministic translations, at 640 × 854 pixels and 25 source FPS. This
+  provides positive, reproducible model execution and real crop/mask data without using
+  private video. It is a repeated still-image sequence with limited motion.
+- The existing hosted CI workflow was left intact. Both dependency profiles were tested
+  locally on Windows. No hosted Linux or Windows CI job was executed during this phase.
+
+### Validation commands and actual results
+
+| Check | Actual result |
+| --- | --- |
+| Baseline `uv run --no-sync pytest -q` in the inference environment | 545 passed, 2 opt-in tests skipped in 23.79 seconds. |
+| Baseline same command with `UV_PROJECT_ENVIRONMENT=.venv-ci` | 502 passed, 3 skipped in 17.10 seconds. |
+| Seven defect-specific regression cases before corrections | 7 failed as expected, reproducing the issues listed above. |
+| `uv run --no-sync pytest -q -o addopts= tests/integration/test_video_runner.py tests/unit/test_live_display.py tests/unit/test_dashboard.py tests/unit/test_pipeline_workers.py tests/unit/test_preview.py tests/unit/test_profiling.py` after corrections | 78 passed in 22.83 seconds. |
+| Final `uv run --no-sync pytest -q` | 551 passed, 4 skipped in 41.43 seconds. All four skips are the opt-in pretrained cases executed separately below. |
+| `uv run --no-sync pytest -q -o addopts= tests/integration` | 37 passed, 3 opt-in cases skipped in 21.20 seconds. |
+| Final `UV_PROJECT_ENVIRONMENT=.venv-ci` with `uv run --no-sync pytest -q` | 508 passed, 5 skipped in 30.21 seconds. The lightweight environment excludes PyTorch and local pretrained inference; tensor/model-dependent tests are skipped there. |
+| Coverage result | Both full suites measured 100% of `src.core` (58 statements). This is the existing core-only coverage gate. |
+| `uv run --no-sync ruff check .` and `uv run --no-sync ruff format --check .` in each dependency profile | All checks passed; 102 files already formatted. |
+| `node --check` on the extracted dashboard script; `git diff --check` | Passed. |
+
+### Opt-in pretrained tests and real video checks
+
+Set the repository-relative checkpoint paths and opt-in flags in PowerShell:
+
+```powershell
+$env:RUN_PRETRAINED_INTEGRATION = '1'
+$env:REID_WEIGHTS_PATH = (Resolve-Path weights/osnet_x1_0_msmt17.pth).Path
+$env:YOLO_WEIGHTS_PATH = (Resolve-Path weights/yolov8n.pt).Path
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+uv run --no-sync pytest -q -o addopts= tests/integration/test_pretrained_tracking.py tests/unit/tracking/test_reid_model.py::test_real_osnet_smoke
+```
+
+Actual invocations were split into the existing two opt-in cases and the new
+`test_real_pretrained_sample_video` CPU/CUDA parameterized cases. The former passed
+2/2 in 23.01 seconds; the latter passed 2/2 in 87.99 seconds. The video tests verified
+24 processed frames on each device, positive confirmations, source frame/timestamp,
+actual crop/mask dimensions and pixel coverage, readable AVI/WebM, ZIP CRC and session
+metadata. These runs used the installed sample asset and cached models.
+
+Additional real-model runs used a separately generated 32-frame sample sequence in
+a temporary directory. The following commands show the exact settings, with
+`sample-motion.avi` and the output directories standing for the temporary test paths.
+
+| Check | Actual result |
+| --- | --- |
+| `uv run --no-sync python -m scripts.analyze_video sample-motion.avi --device cuda --max-frames 32 --output-width 640 --export --format webm --output cli-cuda` | Completed 32 frames at 2.71 processing FPS (11.80 s), three tracked and confirmed anonymous IDs, 22 category rows and nine present garments. All 32 annotated frames decoded at 25 FPS. Mask pixels, coverage, source timestamps, crop dimensions, JSON/CSV and ZIP checked successfully. |
+| `uv run --no-sync python -m scripts.analyze_video sample-motion.avi --device cpu --max-frames 24 --output-width 640 --metadata-only --execution-mode sequential --output cli-cpu` | Completed 24 frames at 0.40 processing FPS (60.44 s), three tracked and confirmed IDs, 22 category rows and nine present garments. Structured metadata and ZIP verified; no retained image/video artifacts in the archive. |
+| `uv run --no-sync python -m scripts.benchmark sample-motion.avi --device cuda --max-frames 24 --warmup-frames 22 --repeats 1 --synchronize-cuda --metadata-only --output-width 640 --sample-interval 0.5 --output benchmark` | One completed measured trial per mode, 24 frames per trial with three fashion calls and zero abandoned frames; both warm-ups confirmed clothing. Sequential 7.09 FPS, P95 latency 422.53 ms; threaded 8.32 FPS, P95 latency 998.78 ms. Report ratio 1.175× for this single pair. Queue bounds/final drains, latency distribution, sample counts (7/6), report structure and temporary workspace cleanup verified. The one paired sample establishes execution and measurement integrity only. |
+| Actual loopback dashboard with local CUDA weights and the sample video | Completed 32 frames, three confirmed identities, eight distinct JPEG previews, real gallery images, all seven export types and valid ZIP/range response. Measured 1.48 processing FPS, 7,800.55 ms mean frame latency and 33 resource samples on the cold run with lazy fashion initialization. A second job cancelled after three processed frames, stopped publication with preview retention disabled, and removed both registered source uploads; both job threads joined and final queue depths were zero. |
+
+The OpenCV VP8 container-tag fallback, optional torchreid Cython extension warning,
+and Transformers image processor configuration warnings were observed. Actual video
+decoding, pretrained calls and output validation completed successfully despite them.
+The displayed CLI, dashboard and benchmark rates have different run lengths, startup
+and export settings; they are individual measurements, with only the benchmark trial
+pair using comparable settings.
+
+### Remaining issues and unverified behavior
+
+- No separately authorized moving real-person video or ground-truth labels were supplied.
+  The generated sample clips exercise actual positive detections, tracking and segmentation,
+  but identity stability through extended motion/occlusion, garment segmentation accuracy,
+  and color quality across lighting conditions remain unverified. No accuracy claim is made.
+- The single benchmark pair provides limited statistical evidence. Queue depth limits count
+  packets and pending crops, while individual frame size, per-session result metadata and
+  model allocations affect memory use. Long-duration resource/soak trends were not measured.
+- Native inference operations must return before cooperative cancellation can finish. A
+  filesystem or power failure during artifact finalization can leave recoverable partial
+  output. Abrupt process termination and damaged-media recovery across all codecs were not
+  exhaustively exercised.
+- A native OpenCV display window and browser desktop/mobile layouts were validated in
+  earlier phases. Phase 7 repeated the deterministic GUI control/cancellation tests and
+  real dashboard HTTP workflow without repeating the native-window or browser visual smoke.
+  No hosted CI job, labeled evaluation, FP16 accuracy check or periodic fashion refresh
+  implementation was performed in this phase.
+
+### Next phase
+
+Phase 8 - README and documentation. Await authorization.
+
+### Commit reference
+
+The Phase 7 implementation commit hash will be recorded following successful validation.

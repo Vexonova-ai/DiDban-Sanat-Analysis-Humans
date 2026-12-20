@@ -291,6 +291,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     server: DashboardServer
 
+    def handle(self) -> None:
+        """Treat a client closing its socket as a normal end to the HTTP exchange."""
+        try:
+            super().handle()
+        except (ConnectionError, TimeoutError):
+            pass
+
     def log_message(self, format: str, *args: object) -> None:
         """Keep per-second polling out of the terminal."""
 
@@ -383,6 +390,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     if (
                         name
                         in {
+                            "annotated.webm",
+                            "annotated.avi",
                             "persons.json",
                             "persons.csv",
                             "categories.csv",
@@ -398,8 +407,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._json({"error": "Not found"}, 404)
         except (KeyError, FileNotFoundError):
             self._json({"error": "Not found"}, 404)
-        except (BrokenPipeError, ConnectionResetError, TimeoutError):
-            pass
 
     def _range(self, size: int) -> tuple[int, int, int] | None:
         start, end, code = 0, size - 1, 200
@@ -510,5 +517,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._json({"error": "Not found"}, 404)
         except (ValueError, KeyError, TypeError) as error:
             self._json({"error": str(error)}, 400)
+        except (ConnectionError, TimeoutError):
+            return
         except OSError:
             self._json({"error": "Cannot save the upload; check local disk space"}, 500)

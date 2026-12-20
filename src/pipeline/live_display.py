@@ -105,6 +105,11 @@ class LiveDisplay:
                     if not future.done():
                         self.cancel.set()
         finally:
+            # The executor has joined; a frame queued during cancellation is no longer needed.
+            try:
+                self._frames.get_nowait()
+            except Empty:
+                pass
             try:
                 cv2.destroyWindow(self.title)
             except cv2.error:
