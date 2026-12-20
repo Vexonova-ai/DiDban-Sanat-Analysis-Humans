@@ -91,6 +91,8 @@ def test_oversized_upload_and_invalid_settings(service):
         {"max_frames": -1},
         {"max_frames": None},
         {"device": "wrong"},
+        {"save_crops": "false"},
+        {"retain_uploads": 1},
     ):
         assert request(service, "POST", "/api/jobs", json.dumps(settings), headers)[0] == 400
 
@@ -148,6 +150,7 @@ def test_pipeline_defaults_are_preserved_by_dashboard_run_settings(tmp_path):
         def run(self, video, root, options, emit, cancel, *, preview_store=None):
             assert options.queue_size == 2 and options.confirmation_frames == 4
             assert options.device == "cpu" and options.max_frames == 8
+            assert not options.save_crops and not options.export_video and options.save_masks
             return {"state": "completed"}
 
     manager = JobManager(
@@ -158,7 +161,11 @@ def test_pipeline_defaults_are_preserved_by_dashboard_run_settings(tmp_path):
         headers = credentials(server)
         code, _, body = request(server, "GET", "/api/health", headers=headers)
         assert code == 200 and json.loads(body)["device"] == "cpu"
-        payload = json.dumps({"upload_id": upload, "max_frames": 8})
+        assert json.loads(body)["defaults"]["save_crops"] is True
+        assert json.loads(body)["confirmation_frames"] == 4
+        payload = json.dumps(
+            {"upload_id": upload, "max_frames": 8, "save_crops": False, "export_video": False}
+        )
         code, _, body = request(server, "POST", "/api/jobs", payload, headers)
         assert code == 202
         manager.thread.join(5)

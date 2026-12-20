@@ -563,6 +563,19 @@ def test_http_preview_does_not_block_runner_and_is_evicted_on_next_job(
             assert not manager.thread.is_alive()
             status = manager.snapshot(job)
             assert status["state"] == "completed" and status["preview_frame"] == 24
+            assert status["telemetry"]["latency_frames"] == 25
+            assert status["telemetry"]["stages"]["detection"]["calls"] == 25
+            assert status["telemetry"]["queues"]["detection_to_tracking"]["depth"] == 0
+            assert status["telemetry"]["latency_mean_ms"] > 0
+            assert status["aggregates"]["analyzed_people"] == 1
+            url = f"/api/jobs/{job}?gallery_from="
+            code, _, body = request(server, "GET", url + "0", headers=headers)
+            gallery = json.loads(body)
+            assert code == 200 and gallery["gallery_total"] == 1
+            assert gallery["gallery"] == status["results"] and "results" not in gallery
+            code, _, body = request(server, "GET", url + "1", headers=headers)
+            assert code == 200 and json.loads(body)["gallery"] == []
+            assert request(server, "GET", url + "-1", headers=headers)[0] == 400
 
             code, info, jpeg = request(server, "GET", path, headers=headers)
             assert code == 200 and info["Content-Type"] == "image/jpeg"
@@ -727,6 +740,9 @@ def test_explicit_bytetrack_only_and_disabled_fashion_skip_optional_models(
         assert report["tracking_mode"] == "ByteTrack only" and not report["fashion_enabled"]
         assert report["people"] == report["confirmed"] == 1
         assert report["results"] == [] and report["frames"] == 25
+        assert len(report["gallery"]) == 1
+        assert report["gallery"][0]["confirmation_frame_id"] >= report["gallery"][0]["frame_id"]
+        assert "image" not in report["gallery"][0]
 
 
 def test_inference_failure_invalidates_runtime_and_next_session_can_run(

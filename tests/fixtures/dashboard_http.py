@@ -36,7 +36,7 @@ def request(server, method, path, body=None, headers=None):
 
 def credentials(server):
     code, headers, body = request(server, "GET", "/")
-    assert code == 200 and b"Vision Lab" in body
+    assert code == 200 and b"DiDban | Human analytics" in body
     return {
         "Cookie": headers["Set-Cookie"].split(";")[0],
         "Origin": server.origin,

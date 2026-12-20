@@ -22,9 +22,11 @@ def test_queue_time_weighted_occupancy_and_shutdown_drain():
     queue = QueueProfile(2, 0.0)
     queue.push(1.0)
     queue.push(2.0)
+    assert queue.live() == {"depth": 2, "peak_depth": 2, "capacity": 2}
     queue.pop(4.0, 1.0)
     queue.pop(5.0, 2.0, discarded=True)
     queue.finish(6.0)
+    assert queue.live() == {"depth": 0, "peak_depth": 2, "capacity": 2}
     report = queue.report()
     assert report["peak_depth"] == 2 and report["final_depth"] == 0
     assert report["mean_depth"] == 1 and report["utilization_fraction"] == 0.5
@@ -49,6 +51,8 @@ def test_resource_sampler_gracefully_reports_missing_optional_providers(monkeypa
     with ResourceSampler("cpu", 0.01) as sampler:
         pass
     info = sampler.report()
+    assert sampler.latest()["metrics"]["process_rss_bytes"] is None
+    assert sampler.latest()["physical_gpus"] == []
     assert info["sample_count"] >= 2 and not info["psutil_available"]
     assert info["metrics"]["process_rss_bytes"]["mean"] is None
     assert info["metrics"]["system_cpu_percent"]["count"] == 0

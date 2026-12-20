@@ -61,6 +61,7 @@ class QueueProfile:
         self.put_wait: list[float] = []
         self.get_wait: list[float] = []
         self.aborted_put_wait: list[float] = []
+        self._live_depth = (0, 0)
 
     def _integrate(self, now: float) -> None:
         elapsed = now - self._last
@@ -75,6 +76,7 @@ class QueueProfile:
         self.depth += 1
         self.enqueued += 1
         self.peak = max(self.peak, self.depth)
+        self._live_depth = (self.depth, self.peak)
 
     def pop(self, now: float, enqueued_at: float, *, discarded: bool = False) -> None:
         """Record a dequeue or shutdown drain under the queue mutex."""
@@ -85,6 +87,12 @@ class QueueProfile:
         else:
             self.dequeued += 1
             self.residency.append(now - enqueued_at)
+        self._live_depth = (self.depth, self.peak)
+
+    def live(self) -> dict:
+        """Return the latest published occupancy without locking the transport."""
+        depth, peak = self._live_depth
+        return {"depth": depth, "peak_depth": peak, "capacity": self.capacity}
 
     def finish(self, now: float) -> None:
         """Close the occupancy integration after both worker threads and drains finish."""
@@ -126,6 +134,8 @@ class RunProfiler:
         self.failure_stage: str | None = None
         self._lock = Lock()
         self._samples: dict[str, list[float]] = {stage: [] for stage in STAGES}
+        self._totals = dict.fromkeys(STAGES, 0.0)
+        self._latency_total = 0.0
         self._inflight: dict[int, float] = {}
         self._latencies: list[float] = []
         self.queues: dict[str, QueueProfile] = {}
@@ -178,26 +188,54 @@ class RunProfiler:
             self.fail(stage)
             raise
         else:
-            self._samples[stage].append(perf_counter() - start)
+            elapsed = perf_counter() - start
+            with self._lock:
+                self._samples[stage].append(elapsed)
+                self._totals[stage] += elapsed
 
     def decoded(self, frame_id: int, started: float) -> None:
         """Start frame latency at the beginning of a successful decode call."""
         now = perf_counter()
-        self._samples["decode"].append(now - started)
         with self._lock:
+            self._samples["decode"].append(now - started)
+            self._totals["decode"] += now - started
             self._inflight[frame_id] = started
 
     def completed(self, frame_id: int) -> None:
         """Match a completed frame with its own decode timestamp, regardless of thread."""
         now = perf_counter()
         with self._lock:
-            self._latencies.append(now - self._inflight.pop(frame_id))
+            elapsed = now - self._inflight.pop(frame_id)
+            self._latencies.append(elapsed)
+            self._latency_total += elapsed
 
     def queue(self, name: str, capacity: int) -> QueueProfile:
         """Create a queue profile before its worker threads start."""
         profile = QueueProfile(capacity, perf_counter())
-        self.queues[name] = profile
+        with self._lock:
+            self.queues[name] = profile
         return profile
+
+    def live(self) -> dict:
+        """Read constant-size host timings and queue occupancy during processing."""
+        with self._lock:
+            stages = {
+                name: {
+                    "calls": len(values),
+                    "mean_ms": self._totals[name] * 1000 / len(values) if values else None,
+                }
+                for name, values in self._samples.items()
+            }
+            count = len(self._latencies)
+            return {
+                "latency_mean_ms": self._latency_total * 1000 / count if count else None,
+                "latency_last_ms": self._latencies[-1] * 1000 if count else None,
+                "latency_frames": count,
+                "failure_stage": self.failure_stage,
+                "stages": stages,
+                "queues": {name: queue.live() for name, queue in self.queues.items()},
+                "cuda_synchronized": self.device == "cuda" and self.synchronize_cuda,
+            }
 
     def report(self) -> dict:
         """Return run metrics after finish; incomplete phase durations remain unavailable."""

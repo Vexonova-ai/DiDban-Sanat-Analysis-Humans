@@ -239,7 +239,7 @@ class VideoRunner:
         renderer = VideoRenderer()
         writer = None
         video_name = f"annotated.{options.video_format}"
-        seen, results = set(), []
+        seen, results, gallery = set(), [], []
         confirmations = []
         tracked_observations = 0
         display_wait_seconds = 0.0
@@ -325,6 +325,12 @@ class VideoRunner:
                     for person in confirmed:
                         session.confirm(person, frame, tracks)
                         if fashion is None:
+                            gallery.append(
+                                {
+                                    "person_id": person.person_id,
+                                    **session.people[person.person_id]["confirmation"],
+                                }
+                            )
                             continue
                         with (
                             profiler.measure("fashion", inference=True)
@@ -342,6 +348,7 @@ class VideoRunner:
                             )
                             session.analyze(result)
                             results.append(result)
+                            gallery.append(result)
                         if person.frame_id == frame.frame_id:
                             current_masks.append(parsed)
                     with profiler.measure("render") if profiler else nullcontext():
@@ -410,6 +417,14 @@ class VideoRunner:
                                     "people": len(seen),
                                     "confirmed": confirmed_count,
                                     "results": list(results),
+                                    **(
+                                        {
+                                            "gallery": list(gallery),
+                                            "aggregates": session.aggregates(),
+                                        }
+                                        if confirmed or frames == 1
+                                        else {}
+                                    ),
                                     "elapsed": elapsed,
                                     "processing_fps": frames / elapsed,
                                     "preview_warning": preview_warning,
@@ -477,6 +492,7 @@ class VideoRunner:
             "confirmed": confirmed_count,
             "confirmations": confirmations,
             "results": results,
+            "gallery": gallery,
             "session_id": session.session_id,
             "aggregates": session.aggregates(),
             "input_fps": fps,
@@ -495,6 +511,23 @@ class VideoRunner:
             "options": asdict(options),
             **settings_status,
         }
+        if profiler is not None:
+            report["telemetry"] = profiler.live()
+        emit(
+            {
+                "phase": "Finalizing session artifacts",
+                "frames": frames,
+                "total": total,
+                "people": len(seen),
+                "confirmed": confirmed_count,
+                "results": list(results),
+                "gallery": list(gallery),
+                "aggregates": report["aggregates"],
+                "elapsed": elapsed,
+                "processing_fps": report["processing_fps"],
+                "preview_warning": preview_warning,
+            }
+        )
         report_path = root / "report.json"
         archive_path = root / "results.zip"
         temporary_archive = root / f"results-{uuid4().hex}.tmp"

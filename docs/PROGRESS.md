@@ -10,8 +10,8 @@
 | 3 - Standalone CLI and visualization | Completed |
 | 4 - Benchmarking and profiling | Completed |
 | 5 - Fashion analysis and structured results | Completed |
-| 6 - Dashboard redesign and optimization | Awaiting authorization |
-| 7 - Testing and integration | Pending |
+| 6 - Dashboard redesign and optimization | Completed |
+| 7 - Testing and integration | Awaiting authorization |
 | 8 - README and documentation | Pending |
 
 The detailed findings, phase scope and exit criteria are in [UPGRADE_PLAN.md](UPGRADE_PLAN.md).
@@ -790,3 +790,84 @@ Phase 6 - dashboard redesign and optimization. Await authorization.
 Phase 5 implementation commit: `89f8ca12661fd4345b5767488683513987a555c4`
 (`feat(fashion): export source-aligned session analytics and retention controls`). A subsequent
 progress-only commit records this reference. Both commits are local.
+
+## Phase 6 checkpoint - Dashboard redesign and optimization
+
+### Completed work
+
+- Redesigned the existing single-page dashboard into a dark, responsive video-analysis
+  workspace with separate source and annotated views, progress, controls, readiness,
+  pipeline and queue monitoring, host resources, clothing analytics, gallery and exports.
+- Connected status to the shared runner and profiler. Stage call means, decode-to-completion
+  latency, current/peak queue depth, source FPS and processing FPS come from actual activity.
+  Status distinguishes artifact finalization, completion, cancellation and failure.
+- Added best-effort CPU, RAM, physical GPU and VRAM samples without blocking model startup,
+  resetting benchmark allocator peaks or introducing another inference pipeline.
+- Presented source-aligned confirmed identities, including metadata-only cards when fashion
+  is disabled, with selected source and trigger frames, crop/overlay switching, categories,
+  coverage, garment prevalence and approximate color counts.
+- Exposed the existing per-run video and image retention settings in the browser, validated
+  them through `RunOptions`, and added direct structured exports and annotated-video downloads.
+- Kept the authenticated, bounded, in-memory preview. The browser requests one JPEG at a
+  time, uses its actual source-frame header, avoids redundant downloads and pauses downloads
+  when the source view or a hidden tab is active. Incremental gallery status returns only
+  new records and updates the existing cards. Polling stops at terminal states; refresh and
+  temporary connection interruptions can recover status while the server is available.
+
+### Modified files
+
+- `src/pipeline/dashboard.html`, `src/pipeline/dashboard.py`
+- `src/pipeline/profiling.py`, `src/pipeline/resources.py`, `src/pipeline/video_runner.py`
+- `tests/fixtures/dashboard_http.py`, `tests/unit/test_dashboard.py`,
+  `tests/unit/test_profiling.py`, `tests/integration/test_video_runner.py`
+- `docs/dashboard.md`, `docs/PROGRESS.md`
+
+### Technical decisions
+
+- Retained the standard-library loopback HTTP service, shared OOP pipeline, three-worker
+  bounded transport, existing authenticated artifact routes and all shared core schemas.
+  No new frontend framework, dependencies, inference logic or model downloads were added.
+- Active dashboard telemetry uses constant-size live summaries rather than computing
+  latency percentiles on every poll. GPU call timings are host-observed to preserve normal
+  execution overlap. The Phase 4 benchmark remains the controlled profiling entry point.
+- Physical GPU and process/system CPU and RAM reporting use the existing optional sampling
+  providers. Unavailable readings remain null and display as a dash; resource readings
+  represent the latest complete sample, with no reset of CUDA allocator peak counters.
+- Polling waits for each status request to finish, then waits 500 ms when visible or 2.5 s
+  when hidden. `gallery_from` is additive and the full status API remains supported.
+  Backend clothing records are append-only for each session.
+- Stage timing/latency summaries are retained in the dashboard report. Live host resource
+  readings remain in status; the benchmark produces full resource analysis reports.
+
+### Validation commands and actual results
+
+| Check | Actual result |
+| --- | --- |
+| `uv run --no-sync pytest -q -o addopts= tests/unit/test_dashboard.py tests/unit/test_profiling.py tests/unit/test_pipeline_workers.py tests/integration/test_video_runner.py` | 63 passed (latest complete run in 19.60 seconds). Exercises streamed upload, invalid options and gallery offsets, interrupted uploads, cancellation, concurrent slow preview reading, source provenance, telemetry counts, final queue depth and export integrity. |
+| `uv run --no-sync pytest -q` | Final run: 545 passed, 2 opt-in pretrained tests skipped in 28.53 seconds; 100% measured `src.core` coverage. Initial test runs uncovered a retired page-title assertion and missing legacy progress-event fields during finalization; both were corrected and the suite passed. |
+| `uv run --no-sync ruff check .` and `uv run --no-sync ruff format --check .` | All checks passed; 102 files already formatted. |
+| `node --check` on the extracted inline dashboard script and `git diff --check` | Passed. |
+| Isolated headless Microsoft Edge, generated 240-frame shape video, actual local CUDA inference runtime | Desktop 1440 px and mobile 390 px rendered without horizontal overflow at the mobile width. Uploaded and completed 120 frames, refreshed while running, verified retained WebM/ZIP and seven export links; a second run was cancelled with final preview retention disabled. Browser reported zero JavaScript exceptions. Actual source FPS 30, completed processing throughput 25.94 FPS, mean frame latency 49.18 ms, both queues peaked at 1/8, 13 host samples. Zero people were detected in this shape video. These are one smoke-run measurements, with no timing comparison or model-accuracy claim. |
+| Isolated Edge using existing test-only synthetic detector, ReID and fashion fixtures through the real shared pipeline | 120 frames, one confirmed person, category prevalence 1/1, red color count and source/segmentation toggle verified. Gallery images loaded, seven export links and ZIP were verified, reload restored the session; zero JavaScript exceptions. Synthetic inference timings are excluded from real-model performance claims. |
+
+### Remaining issues
+
+- No authorized real-person video was supplied for this phase. Real-person tracking, garment
+  segmentation and color accuracy under varied conditions remain unverified in the dashboard.
+  The generated shape video checks delivery and runtime; populated UI behavior is verified
+  with test-only fixtures.
+- The browser's original local file selection is lost on refresh, while current job status,
+  gallery and retained results restore. Retained AVI is downloadable; inline annotated
+  playback uses WebM. Physical device telemetry availability depends on the local driver and
+  optional CPU/RAM provider. Short jobs may finish before a CPU interval has been sampled.
+- The service remains a single-machine, one-job-at-a-time testing workspace. The latest
+  JPEG represents a sampled source frame, with bounded preview cadence and no live-audio
+  playback. Browser display FPS is not inferred from status polling or source FPS.
+
+### Next phase
+
+Phase 7 - testing and integration. Await authorization.
+
+### Commit reference
+
+The Phase 6 implementation commit hash will be recorded following successful validation.

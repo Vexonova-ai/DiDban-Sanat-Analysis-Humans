@@ -1,4 +1,4 @@
-# Video testing dashboard
+# Human analytics dashboard
 
 The dashboard runs locally at http://127.0.0.1:8765. It combines the existing modules
 without changing shared data contracts. One background analysis runs at a time;
@@ -22,13 +22,19 @@ Use `--port 8766` if the default port is occupied; open the newly printed URL.
    preview; AVI/MOV/MKV support depends on installed browser and decoder codecs.
 3. Start with 300 frames and Auto compute. Auto selects CUDA when available.
 4. Select Run analysis. Inspect live progress, anonymous session IDs and confirmations.
-5. Compare Original and Analysis. Completed annotated video is browser-playable WebM.
-   Review clothing crops and use Download results for a ZIP archive.
+5. Compare Original and Analysis. The latest annotated preview is available during
+   processing, and retained WebM output supports playback when processing completes.
+   Review anonymous confirmation cards, garment prevalence and dominant color counts.
+6. Open Export and image retention to control whether video, crops, overlays, masks,
+   final preview and source upload are retained. The session export panel provides
+   individual JSON/CSV files, the annotated video when enabled, and the complete ZIP.
 
 Stopping is cooperative: the current model operation finishes before processing
 stops. A cancelled run provides partial video and records when any frames completed.
 Errors appear explicitly; no synthetic inference is substituted for missing models.
 Refresh reconnects to the current job while the same server remains running.
+The original browser-local video must be selected again after a page refresh.
+The upload itself can also be cancelled while the file is in transit.
 
 ## First-time inference setup
 
@@ -84,8 +90,9 @@ All weights remain outside Git.
 The dashboard loads `configs/pipeline.yaml` at startup. To use another configuration,
 pass `--config` followed by its path, then restart the dashboard after any changes.
 The validated `RunOptions` object is also available to programmatic `VideoRunner` callers.
-The three existing browser controls override the run's frame limit, requested device
-and annotated output width; other stage settings come from the loaded configuration.
+Browser controls initially reflect the loaded configuration and can override the frame
+limit, requested device, annotated output width, video export and image/upload retention
+for a run. Other stage settings come from the loaded configuration.
 
 | YAML setting | Default | Effect |
 | --- | --- | --- |
@@ -124,6 +131,13 @@ and 2 MiB of encoded data). The dashboard serves it through the existing authent
 of the last successful preview. The browser requests a new image only when that frame
 changes. A slow HTTP reader retains its immutable image while processing continues.
 If encoding fails, progress displays a warning and the previous preview remains available.
+The request uses the reported version, then reads the actual source frame from
+`X-Preview-Frame`. The browser makes at most one preview request at a time and skips
+preview downloads while viewing the original or when the tab is hidden. Status polling
+occurs every 500 ms during visible processing, every 2.5 seconds in a hidden tab, and
+stops on terminal states. The incremental `gallery_from` query returns only new gallery
+records plus the current status. Refresh starts at offset zero. The original full status
+response remains available without the query.
 
 With `save_preview: true`, the preview remains available after completion, cancellation or failure until a new job
 starts or the service exits. Earlier jobs have their own results and exports; their live
@@ -155,7 +169,35 @@ downloaded an archive containing a playable annotated video and report. This che
 the UI and execution path, not real people-video accuracy. OpenCV logs a harmless
 VP80 tag fallback while successfully writing and decoding WebM on the tested setup.
 
+Phase 6 validation on 2026-12-20 used isolated Microsoft Edge at desktop and mobile
+widths. A 120-frame synthetic shape run on the real CUDA runtime completed at 25.94
+processing FPS with 49.18 ms mean frame latency. Refresh restored the running job,
+the ZIP and individual exports were available, and a subsequent run was cancelled.
+A separate test-only synthetic inference run verified the populated gallery, image
+toggle and clothing charts. The full suite passed 545 tests with two opt-in tests
+skipped; see [PROGRESS.md](PROGRESS.md) for all measurements and limitations.
+
 ## Threading and performance
+
+The dashboard reports source and output playback FPS separately from processing throughput.
+Its mean and latest frame latency measure successful source decoding through completion,
+including bounded-queue waits. Each stage reports host-observed mean call time in
+milliseconds. Dashboard timings avoid per-operation CUDA synchronization to preserve
+normal execution overlap. For synchronized timing, percentile distributions and controlled
+comparisons, use the separate benchmark command.
+
+Queue depth and peak depth are recorded at data-packet mutations. A zero queue depth
+can mean steady processing; sequential runs have no transport queues. CPU and RAM
+samples use optional psutil, and physical GPU load and VRAM use local nvidia-smi when
+available. Process CPU is expressed relative to one core and may exceed 100 percent.
+Unavailable readings are displayed as a dash. Resource readings describe the host or
+physical device as labeled and are sampled independently of inference. The retained
+report includes the final stage and latency telemetry when dashboard profiling is active.
+
+The gallery loads each confirmed identity once, including metadata-only confirmations
+when clothing inference is disabled. Clothing prevalence and approximate color counts
+use the source-aligned session aggregates. The gallery preserves selected and
+confirmation frame numbers and only fetches retained images.
 
 The HTTP job thread handles fashion inference, rendering and storage. Two dedicated
 workers handle detection/decoding and tracking/ReID. Ordered bounded queues apply

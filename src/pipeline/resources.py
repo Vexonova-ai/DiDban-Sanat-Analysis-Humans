@@ -63,10 +63,12 @@ def _sample_summary(values: list[float]) -> dict:
 class ResourceSampler:
     """Sample at a requested interval and preserve unavailable values as empty summaries."""
 
-    def __init__(self, device: str, interval: float = 1.0) -> None:
+    def __init__(self, device: str, interval: float = 1.0, *, wait_for_first: bool = True) -> None:
         if type(interval) not in (int, float) or not math.isfinite(interval) or interval <= 0:
             raise ValueError("Resource sample interval must be positive and finite")
         self.device, self.interval = device, interval
+        self.wait_for_first = wait_for_first
+        self._latest: dict = {}
         self._stop, self._ready = Event(), Event()
         self._thread = Thread(target=self._sample_loop, name="didban-resource-sampler")
         self._metrics: dict[str, list[float]] = {field: [] for field in RESOURCE_FIELDS}
@@ -95,7 +97,8 @@ class ResourceSampler:
                 self._warnings.append(f"CUDA allocator metrics unavailable: {type(error).__name__}")
                 self._torch = None
         self._thread.start()
-        self._ready.wait()
+        if self.wait_for_first:
+            self._ready.wait()
         return self
 
     def __exit__(self, *_: object) -> None:
@@ -108,9 +111,9 @@ class ResourceSampler:
             except Exception as error:
                 self._warnings.append(f"CUDA peak metrics unavailable: {type(error).__name__}")
 
-    def _sample_gpu(self) -> None:
+    def _sample_gpu(self) -> list[dict]:
         if self._smi is None:
-            return
+            return []
         try:
             result = subprocess.run(
                 [
@@ -127,8 +130,10 @@ class ResourceSampler:
         except (OSError, subprocess.SubprocessError) as error:
             self._warnings.append(f"Physical GPU sampling unavailable: {type(error).__name__}")
             self._smi = None
-            return
-        for sample in parse_gpu_sample(result.stdout):
+            return []
+        samples = parse_gpu_sample(result.stdout)
+        for sample in samples:
+            sample = sample.copy()
             index = sample.pop("index")
             name = sample.pop("name")
             entry = self._gpus.setdefault(index, {"name": name, "samples": {}})
@@ -136,6 +141,7 @@ class ResourceSampler:
                 values = entry["samples"].setdefault(key, [])
                 if value is not None:
                     values.append(value)
+        return samples
 
     def _sample_loop(self) -> None:
         process = psutil = None
@@ -155,6 +161,7 @@ class ResourceSampler:
                     process = None
 
             def sample(*, cpu: bool) -> None:
+                previous = {key: len(values) for key, values in self._metrics.items()}
                 self._timestamps.append(perf_counter())
                 if process is not None:
                     try:
@@ -180,7 +187,15 @@ class ResourceSampler:
                         )
                     except Exception as error:
                         self._warnings.append(f"CUDA sample unavailable: {type(error).__name__}")
-                self._sample_gpu()
+                gpus = self._sample_gpu()
+                self._latest = {
+                    "sample_count": len(self._timestamps),
+                    "metrics": {
+                        key: values[-1] if len(values) > previous[key] else None
+                        for key, values in self._metrics.items()
+                    },
+                    "physical_gpus": gpus,
+                }
 
             sample(cpu=False)
             # Prime CPU deltas again after the initial GPU query, before the trial starts.
@@ -190,11 +205,16 @@ class ResourceSampler:
             self._ready.set()
             while not self._stop.wait(self.interval):
                 sample(cpu=True)
-            sample(cpu=True)
+            if self.wait_for_first:
+                sample(cpu=True)
         except Exception as error:
             self._warnings.append(f"Resource sampler stopped: {type(error).__name__}")
         finally:
             self._ready.set()
+
+    def latest(self) -> dict:
+        """Return the immutable-by-convention latest complete resource sample."""
+        return self._latest
 
     def report(self) -> dict:
         """Summarize sampled averages/peaks and exact CUDA allocator peaks when supported."""
