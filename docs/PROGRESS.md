@@ -787,4 +787,6 @@ Phase 6 - dashboard redesign and optimization. Await authorization.
 
 ### Commit reference
 
-The Phase 5 implementation commit hash will be recorded after the local commit is created.
+Phase 5 implementation commit: `89f8ca12661fd4345b5767488683513987a555c4`
+(`feat(fashion): export source-aligned session analytics and retention controls`). A subsequent
+progress-only commit records this reference. Both commits are local.
