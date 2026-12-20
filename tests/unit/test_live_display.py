@@ -52,9 +52,10 @@ def test_live_display_pauses_resumes_and_cancels(monkeypatch):
     def process(present):
         assert current_thread() is not owner
         stats = {"frames": 1, "total": 2, "processing_fps": 10, "input_fps": 30, "device": "cpu"}
-        present(image, stats)
+        first = present(image, stats)
         advanced.set()
-        present(image, dict(stats, frames=2))
+        second = present(image, dict(stats, frames=2))
+        assert first is not None and second is not None and second >= first
         return {"state": "cancelled" if cancel.is_set() else "completed"}
 
     assert LiveDisplay(cancel).run(process)["state"] == "cancelled"

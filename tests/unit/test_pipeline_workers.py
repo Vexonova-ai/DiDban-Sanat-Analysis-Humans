@@ -7,6 +7,7 @@ from threading import enumerate as threads
 
 import pytest
 
+from src.pipeline.profiling import RunProfiler
 from src.pipeline.workers import sequential_frames, staged_frames
 
 
@@ -163,7 +164,8 @@ def test_backpressure_bounds_objects_and_cancel_releases_queued_references():
             yield packet
 
     cancel = Event()
-    with staged_frames(source, lambda packet: packet, cancel, 1) as packets:
+    profiler = RunProfiler()
+    with staged_frames(source, lambda packet: packet, cancel, 1, profiler=profiler) as packets:
         assert next(packets).value == 0
         assert saturated.wait(3)
         assert not overproduced.wait(0.1)
@@ -172,7 +174,25 @@ def test_backpressure_bounds_objects_and_cancel_releases_queued_references():
     gc.collect()
     assert len(refs) == 5
     assert all(ref() is None for ref in refs)
+    for queue in profiler.queues.values():
+        report = queue.report()
+        assert report["enqueued"] == report["dequeued"] + report["drained_on_shutdown"]
+        assert report["peak_depth"] == 1 and report["final_depth"] == 0
+        assert 0 <= report["utilization_fraction"] <= 1
     assert_stopped()
+
+
+def test_profiled_transport_excludes_end_tokens_and_counts_all_transfers():
+    profiler = RunProfiler()
+    with staged_frames(lambda: range(20), lambda x: x, Event(), 2, profiler=profiler) as packets:
+        assert list(packets) == list(range(20))
+    for queue in profiler.queues.values():
+        report = queue.report()
+        assert report["enqueued"] == report["dequeued"] == 20
+        assert report["drained_on_shutdown"] == report["final_depth"] == 0
+        for metric in ("residence_seconds", "producer_wait_seconds", "consumer_wait_seconds"):
+            assert report[metric]["count"] == 20 and report[metric]["min"] >= 0
+        assert 0 <= report["mean_depth"] <= 2 and 0 <= report["full_fraction"] <= 1
 
 
 def test_sequential_transport_parity_and_early_close():

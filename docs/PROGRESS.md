@@ -8,8 +8,8 @@
 | 1 - Windows preview reliability | Completed |
 | 2 - Pipeline performance and architecture | Completed |
 | 3 - Standalone CLI and visualization | Completed |
-| 4 - Benchmarking and profiling | Awaiting authorization |
-| 5 - Fashion analysis and structured results | Pending |
+| 4 - Benchmarking and profiling | Completed |
+| 5 - Fashion analysis and structured results | Awaiting authorization |
 | 6 - Dashboard redesign and optimization | Pending |
 | 7 - Testing and integration | Pending |
 | 8 - README and documentation | Pending |
@@ -491,3 +491,159 @@ Phase 4 - benchmarking and profiling of the shared runner. Await authorization.
 Phase 3 implementation commit: `d393a8e0bedc2b26d50d465642cd9e3004cfe45e`
 (`feat(cli): add standalone video analysis and live display`). A subsequent progress-only
 commit records this reference. Both commits are local.
+
+## Phase 4 checkpoint - Benchmarking and profiling
+
+### Completed work
+
+- Added optional profiling to the existing shared `VideoRunner`. Sequential and
+  threaded paths use the same timed stage functions and original inference models.
+  Recorded startup, processing wall time, finalization, total run time, render service
+  FPS, processing/total throughput, and decode-to-completion latency with count, mean,
+  P50, P95, P99, minimum and maximum. Successful stage durations are measured for
+  decode, detection, tracking/ReID, fashion, storage, rendering, encoding, preview,
+  progress and display callback waiting. Empty stage samples remain unavailable.
+- Instrumented each threaded FIFO under its own mutex to measure actual time-weighted
+  occupancy, peak depth, utilization, full fraction, enqueue/dequeue wait, packet
+  residence and shutdown drains. Sequential runs report no intermediate queues.
+- Added a best-effort resource sampler using installed psutil, PyTorch CUDA allocator
+  statistics, and local `nvidia-smi` where available. CPU and RAM process/system metrics,
+  sampled physical GPU utilization/VRAM, current allocator samples and exact allocator
+  peaks have separate scopes. Missing providers/metrics are explicitly represented.
+- Added `scripts.benchmark`, sharing the standalone CLI configuration loader. Each
+  measured trial uses a fresh runner and a common warm-up prefix on the same input,
+  with identical model/runtime/output settings and alternating trial order. The
+  benchmark repeats both modes, retains each measurement, checks workload and file
+  metadata parity, and exposes a median FPS ratio only when comparisons are eligible.
+- Added versioned JSON benchmark reports containing runtime/package/device information,
+  checkpoint file metadata and fashion revision, effective settings, warm-up/measurement
+  metrics, resource samples, frame accounting and completed/failed/cancelled trials.
+  Temporary benchmark sessions and exported images/videos are removed after the run.
+- Distinguished decoded/detected/tracked/processed, dropped/abandoned, skipped and
+  intentionally excluded source-frame counts, with frame limit/cancel/decoder end
+  status. The native live CLI now measures actual OpenCV presentation rate separately
+  from source/playback FPS and processing throughput.
+
+### Modified files
+
+- `src/pipeline/profiling.py`, `src/pipeline/resources.py`, `src/pipeline/benchmark.py`
+  - timing, latency and FIFO distributions, optional resource sampler and comparisons.
+- `src/pipeline/workers.py`, `src/pipeline/video_runner.py` - optional shared stage and
+  transport instrumentation, frame-limit/end accounting and timing boundaries.
+- `src/pipeline/live_display.py`, `scripts/analyze_video.py`, `scripts/benchmark.py`
+  - actual display timing, shared CLI settings and benchmark entry point.
+- `tests/unit/test_profiling.py`, `tests/unit/test_pipeline_workers.py`,
+  `tests/unit/test_live_display.py`, `tests/integration/test_video_runner.py` - metric,
+  workload, queue, lifecycle, display and failure/profile regression coverage.
+- `README.md`, `docs/cli.md`, `docs/benchmark.md`, `docs/PROGRESS.md` - verified
+  commands, definitions, report formats and phase checkpoint.
+
+### Technical decisions
+
+- Use monotonic wall time for throughput and latency, with processing ending after
+  transport joins and outstanding CUDA work, and writer release/ZIP finalization timed
+  separately. Stage calls can overlap. The optional controlled `--synchronize-cuda`
+  flag synchronizes around actual GPU-model stage calls and can affect concurrency;
+  use the same setting within every comparison. The existing runner elapsed fields
+  remain compatible with the dashboard and standalone CLI.
+- Source/playback FPS is metadata/configured video encoding rate. Headless benchmark
+  display FPS is null. Native display FPS counts intervals between uniquely presented
+  annotated images after GUI event processing, excluding placeholder and HUD repaints.
+- Alternate sequential/threaded mode order and start a fresh model runtime for every
+  warm-up/measurement pair. Reset session state and reuse models inside that pair.
+  Release each runtime and clear unused CUDA cache between trials. Process imports,
+  driver state, OS caches and thermal state can persist across pairs. Warm-up uses the
+  same source prefix, and the report indicates whether fashion actually warmed.
+- Queue occupancy is integrated under the queue's mutex, excluding end tokens. Producer
+  and consumer waits are observed elapsed queue-call times over successful data transfers;
+  cancelled producer attempts and drained packets are counted separately.
+- Resource metrics use sampled means/peaks, requested and actual sample gaps, optional
+  providers, and device-wide GPU metrics explicitly distinguished from process PyTorch
+  allocator measurements. Neither resource sampling nor synchronized stage timing is free
+  of overhead. No new dependency or local model distribution was installed.
+- Preserve core schemas/ABCs. The benchmark report contains no crops, masks, embeddings,
+  or generated videos; the final real validation JSON is retained locally under ignored
+  `outputs/benchmarks/phase4-validation-<id>/benchmark-<id>.json` for inspection. Generated
+  test input and temporary per-trial outputs were cleaned up. No result file is in Git.
+
+### Actual local benchmark measurements
+
+The final retained report was produced with existing CUDA PyTorch and the NVIDIA RTX
+4050 Laptop GPU on a generated 90-frame, 320×240 MJPG clip at 30 source FPS. Settings
+were `--device cuda --image-size 320 --max-frames 60 --warmup-frames 15 --repeats 3
+--sample-interval 0.25 --export --format avi`, with existing default YOLO/OSNet/fashion
+settings, queue capacity eight, and optional per-stage CUDA synchronization disabled.
+All six measured trials processed 60 frames with zero skipped/dropped frames and a
+30-frame intentionally excluded source tail. Source and requested export playback FPS
+were 30; display FPS was unavailable in the headless benchmark. No person reached a
+resolved or confirmed session ID, so fashion and fashion-record storage samples were
+empty. The actual generated clip does not exercise human tracking/clothing accuracy.
+
+| Metric | Sequential | Threaded |
+| --- | ---: | ---: |
+| Processing FPS per measured trial | 32.458, 32.500, 33.119 | 34.034, 31.350, 32.073 |
+| Median processing FPS | 32.50 | 32.07 |
+| Median total-run FPS | 31.68 | 31.20 |
+| Median of trial mean frame latency | 30.625 ms | 33.293 ms |
+| Median of trial P50 / P95 / P99 frame latency | 28.988 / 38.886 / 44.220 ms | 29.925 / 40.653 / 94.593 ms |
+| Median of trial mean decode / detection / tracking time | 0.944 / 28.094 / 0.204 ms | 1.130 / 29.843 / 0.191 ms |
+| Median of trial mean render / encode time | 0.069 / 1.105 ms | 0.070 / 1.308 ms |
+| Max sampled process RSS across trials | 1375.00 MiB | 1368.48 MiB |
+| Max sampled system RAM used across trials | 14.20 GiB | 13.95 GiB |
+| Range of trial mean process CPU usage (100% = one core) | 97.37–104.97% | 101.32–102.27% |
+| Max sampled physical GPU utilization | 45% | 42% |
+| Max sampled physical GPU VRAM used | 1608 MiB | 1608 MiB |
+| Exact PyTorch allocator peak allocated / reserved | 27.01 / 46.00 MiB | 27.01 / 46.00 MiB |
+
+The eligible median threaded/sequential ratio was 0.987×. Detection-to-tracking and
+tracking-to-consumer queues each peaked at one packet. Their time-weighted utilization
+range was 0.0499–0.0609% and 0.0355–0.0416% respectively, with zero observed full time.
+The retained benchmark completed in 28.74 wall seconds and each measured trial had
+seven resource samples. The initial fresh-runtime startup was 5.164 seconds and later
+warm-up startups were 0.476–0.613 seconds, reflecting process/cache effects. An earlier
+independent two-pair run of the same workload measured 33.23 sequential vs 31.74 threaded
+median FPS (0.955×). The workload and short trial variability do not establish a general
+threading speedup claim.
+
+The final synchronized CUDA smoke used one pair of 16 frames, eight warm-up frames,
+ByteTrack-only, fashion disabled, no export, and `--synchronize-cuda`. Both runs
+completed; rates were 36.93 sequential and 29.08 threaded FPS. This exercises the
+synchronization option under separate settings. Native live measurement on eight
+synthetic CPU frames yielded 30.00 source FPS, 5.52 processing FPS, and 32.18 measured
+display FPS (eight presented frames). The display interval excludes time before the
+first image; processing throughput includes initial processing and display waits.
+
+### Validation commands and actual results
+
+| Check | Actual result |
+| --- | --- |
+| `uv run --no-sync python -m scripts.benchmark --help` | Passed; verified common and benchmark-specific arguments. |
+| `uv run --no-sync python -m scripts.benchmark` on generated input with the settings above | Six completed real CUDA measured trials, parity eligible, JSON report saved in ignored outputs and validated by parsing actual report fields. |
+| Same command with `--synchronize-cuda --no-reid --no-fashion --repeats 1 --max-frames 16 --warmup-frames 8` | Both measured CUDA trials completed with synchronization active and structured metrics. |
+| `uv run --no-sync python -m scripts.analyze_video` with `--live --device cpu --no-reid --no-fashion --max-frames 8` on generated input | Native Windows OpenCV completed, with distinct source, processing and measured display FPS. |
+| `uv run --no-sync pytest -q -o addopts= tests/unit/test_profiling.py tests/unit/test_pipeline_workers.py tests/integration/test_video_runner.py tests/unit/test_live_display.py tests/unit/test_dashboard.py tests/unit/test_configuration.py` | 85 passed in 13.33 seconds. |
+| `uv run --no-sync pytest -q` | 529 passed, 2 opt-in pretrained tests skipped in 24.45 seconds; 100% measured `src.core` coverage. |
+| Same targeted pytest command with `UV_PROJECT_ENVIRONMENT=.venv-ci` | 85 passed in 12.93 seconds in the existing lightweight environment. |
+| `uv run --no-sync ruff check .` | All checks passed. |
+| `uv run --no-sync ruff format --check .` | 99 files already formatted. |
+| `git diff --check` | Passed. |
+
+### Remaining issues
+
+- Real authorized person-video workloads with clothing confirmations and labeled
+  accuracy data remain to be tested. The isolated benchmark demonstrates the real
+  measurement path and short synthetic runtime characteristics; test-only injected
+  inference exercises measured fashion/storage calls and multi-stage behavior.
+- Resource utilization is sampled, driver-wide GPU usage can include other processes,
+  and short trials have limited statistical precision. Longer identical real-video
+  runs and controlled hardware settings can improve comparison confidence.
+- Periodic clothing refresh, refined masks/colors, CSV and aggregate structured analytics,
+  image retention, and dashboard telemetry presentation remain later-phase work.
+
+### Next phase
+
+Phase 5 - fashion analysis and structured outputs. Await authorization.
+
+### Commit reference
+
+The Phase 4 implementation commit hash will be recorded after the local commit is created.

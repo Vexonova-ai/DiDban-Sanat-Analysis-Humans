@@ -33,6 +33,15 @@ uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --liv
 Use `--headless` for console-only processing. See [the standalone CLI guide](docs/cli.md)
 for configuration, keyboard controls, output formats, and examples.
 
+## Benchmark sequential and threaded execution
+
+```powershell
+uv run --no-sync python -m scripts.benchmark data/authorized-video.mp4 --device cuda --max-frames 300 --repeats 3
+```
+
+See [benchmarking and profiling](docs/benchmark.md) for the warm-up policy, metric
+definitions, resource sampling and machine-readable JSON report.
+
 ## Future architecture
 
 ```mermaid

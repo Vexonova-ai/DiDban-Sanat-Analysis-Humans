@@ -10,10 +10,13 @@ import numpy as np
 import pytest
 
 from scripts.analyze_video import main as analyze_main
+from scripts.benchmark import main as benchmark_main
 from scripts.check_tracking import main as tracking_main
 from src.core.schemas import Detection, FashionResult
+from src.pipeline.benchmark import BenchmarkOptions, BenchmarkRunner
 from src.pipeline.dashboard import DashboardHandler, JobManager
 from src.pipeline.preview import PreviewStore
+from src.pipeline.profiling import RunProfiler
 from src.pipeline.video_runner import ModelPaths, RunOptions, VideoRunner
 from tests.fixtures.dashboard_http import credentials, request, serve_dashboard
 
@@ -203,6 +206,163 @@ def test_live_frame_sink_receives_every_annotated_frame(tmp_path, input_video):
     assert all(stats["total"] == 25 and stats["input_fps"] == 30 for _, stats in received)
     assert all(stats["processing_fps"] > 0 for _, stats in received)
     assert report["video"] is None and report["display_wait_seconds"] >= 0
+    assert report["display_fps"] is None and report["displayed_frames"] == 0
+
+
+@pytest.mark.parametrize("mode", ["sequential", "threaded"])
+def test_profiled_runner_metrics_match_actual_stage_and_frame_counts(tmp_path, input_video, mode):
+    profiler = RunProfiler()
+    report = VideoRunner(ModelPaths(input_video, input_video)).run(
+        input_video,
+        tmp_path / mode,
+        RunOptions(device="cpu", execution_mode=mode, queue_size=2, video_format="avi"),
+        lambda _: None,
+        Event(),
+        profiler=profiler,
+    )
+    metrics = profiler.report()
+    assert metrics["frame_counts"] == {
+        "decoded": 25,
+        "detected": 25,
+        "tracked": 25,
+        "processed": 25,
+        "abandoned": 0,
+    }
+    for stage in ("decode", "detection", "tracking", "render", "encode"):
+        assert metrics["stage_seconds"][stage]["count"] == 25
+        assert metrics["stage_seconds"][stage]["p99"] >= 0
+    for stage in ("fashion", "storage"):
+        assert metrics["stage_seconds"][stage]["count"] == 1
+    assert metrics["latency_seconds"]["count"] == 25
+    assert metrics["latency_seconds"]["p99"] >= metrics["latency_seconds"]["p50"]
+    times = metrics["timing_seconds"]
+    assert times["total"] == pytest.approx(
+        times["startup"] + times["processing"] + times["finalization"]
+    )
+    assert metrics["throughput"]["processing_fps"] == pytest.approx(25 / times["processing"])
+    assert report["input_fps"] == report["output_playback_fps"] == 30
+    assert report["display_fps"] is None
+    if mode == "threaded":
+        assert len(metrics["queues"]) == 2
+        assert all(
+            queue["enqueued"] == queue["dequeued"] == 25 for queue in metrics["queues"].values()
+        )
+    else:
+        assert metrics["queues"] == {}
+
+
+def test_display_rate_uses_actual_presentation_timestamps(tmp_path, input_video):
+    report = VideoRunner(ModelPaths(input_video, input_video)).run(
+        input_video,
+        tmp_path / "display",
+        RunOptions(device="cpu", max_frames=5, export_video=False),
+        lambda _: None,
+        Event(),
+        frame_sink=lambda image, stats: 10.0 + stats["frames"] / 5,
+    )
+    assert report["displayed_frames"] == 5
+    assert report["display_fps"] == pytest.approx(5)
+    assert report["input_fps"] == 30 and report["output_playback_fps"] is None
+    assert report["termination_reason"] == "frame_limit"
+
+
+def test_benchmark_command_warms_each_trial_and_saves_structured_paired_report(
+    tmp_path, input_video, monkeypatch
+):
+    monkeypatch.setattr("src.pipeline.resources.shutil.which", lambda _: None)
+    output = tmp_path / "benchmarks"
+    code = benchmark_main(
+        [
+            str(input_video),
+            "--detector-weights",
+            str(input_video),
+            "--reid-weights",
+            str(input_video),
+            "--device",
+            "cpu",
+            "--output",
+            str(output),
+            "--max-frames",
+            "20",
+            "--warmup-frames",
+            "8",
+            "--confirmation-frames",
+            "4",
+            "--repeats",
+            "2",
+            "--sample-interval",
+            "0.01",
+        ]
+    )
+    assert code == 0
+    (path,) = output.iterdir()
+    report = json.loads(path.read_text())
+    assert report["schema_version"] == 1 and report["state"] == "completed"
+    assert [trial["mode"] for trial in report["trials"]] == [
+        "sequential",
+        "threaded",
+        "threaded",
+        "sequential",
+    ]
+    assert report["comparison"]["eligible"]
+    assert report["comparison"]["threaded_speedup_ratio"] > 0
+    for trial in report["trials"]:
+        warmup, measured = trial["warmup"], trial["measurement"]
+        assert warmup["frames"] == 8 and measured["frames"] == 20
+        assert warmup["model_cache_reused"] is False and measured["model_cache_reused"] is True
+        assert measured["display_fps"] is None and measured["output_playback_fps"] is None
+        assert measured["profile"]["latency_seconds"]["count"] == 20
+        assert measured["profile"]["stage_seconds"]["encode"]["count"] == 0
+        assert measured["resources"]["sample_count"] >= 2
+        rss = measured["resources"]["metrics"]["process_rss_bytes"]
+        if measured["resources"]["psutil_available"]:
+            assert rss["count"] >= 2 and rss["peak"] > 0
+        else:
+            assert rss["mean"] is None
+        assert not measured["export_video"]
+
+
+def test_benchmark_failure_still_writes_report_without_speed_ratio(tmp_path, input_video):
+    invalid = tmp_path / "invalid.avi"
+    invalid.write_bytes(b"not a video")
+    output = tmp_path / "benchmarks"
+    assert (
+        benchmark_main(
+            [
+                str(invalid),
+                "--detector-weights",
+                str(input_video),
+                "--reid-weights",
+                str(input_video),
+                "--device",
+                "cpu",
+                "--output",
+                str(output),
+                "--repeats",
+                "1",
+            ]
+        )
+        == 1
+    )
+    (path,) = output.iterdir()
+    report = json.loads(path.read_text())
+    assert report["state"] == "failed" and report["trials"][0]["measurement"] is None
+    assert report["trials"][0]["warmup"]["profile"]["failure_stage"] == "source_probe"
+    assert report["comparison"]["threaded_speedup_ratio"] is None
+
+
+def test_pre_cancelled_benchmark_keeps_no_temporary_runs(tmp_path, input_video):
+    cancel = Event()
+    cancel.set()
+    output = tmp_path / "benchmarks"
+    report = BenchmarkRunner(
+        ModelPaths(input_video, input_video),
+        RunOptions(device="cpu"),
+        BenchmarkOptions(repeats=1),
+    ).run(input_video, output, cancel, lambda _: None)
+    assert report["state"] == "cancelled" and report["trials"] == []
+    assert report["comparison"]["threaded_speedup_ratio"] is None
+    assert not list(output.iterdir())
 
 
 def test_cancel_releases_writer_and_produces_partial_report(tmp_path, input_video):
@@ -214,13 +374,16 @@ def test_cancel_releases_writer_and_produces_partial_report(tmp_path, input_vide
 
     output = tmp_path / "cancelled"
     previews = PreviewStore()
+    profiler = RunProfiler()
     report = VideoRunner(ModelPaths(input_video, input_video)).run(
-        input_video, output, RunOptions(), emit, cancel, preview_store=previews
+        input_video, output, RunOptions(), emit, cancel, preview_store=previews, profiler=profiler
     )
     assert report["state"] == "cancelled" and report["frames"] == 5
     assert report["decoded_frames"] >= report["detected_frames"] >= report["tracked_frames"] >= 5
     assert report["abandoned_frames"] == report["decoded_frames"] - 5
     assert report["skipped_frames"] == 0
+    assert profiler.report()["latency_seconds"]["count"] == 5
+    assert profiler.report()["frame_counts"]["abandoned"] == report["abandoned_frames"]
     with ZipFile(output / "results.zip") as archive:
         assert archive.read("preview.jpg") == previews.snapshot().jpeg
     assert previews.snapshot().frame_id == 4
@@ -474,9 +637,21 @@ def test_inference_failure_invalidates_runtime_and_next_session_can_run(
 
     runner = VideoRunner(ModelPaths(input_video, input_video))
     monkeypatch.setattr("src.detection.person_detector.PersonDetector", FailingDetector)
+    profiler = RunProfiler()
     with pytest.raises(RuntimeError, match="detector failed"):
-        runner.run(input_video, tmp_path / "failed", RunOptions(), lambda _: None, Event())
+        runner.run(
+            input_video,
+            tmp_path / "failed",
+            RunOptions(),
+            lambda _: None,
+            Event(),
+            profiler=profiler,
+        )
     assert runner._inference is None
+    failed = profiler.report()
+    assert failed["failure_stage"] == "detection"
+    assert failed["frame_counts"]["decoded"] == 8 and failed["frame_counts"]["detected"] == 7
+    assert failed["timing_seconds"]["processing"] is None
     monkeypatch.setattr("src.detection.person_detector.PersonDetector", SyntheticDetector)
     report = runner.run(input_video, tmp_path / "retried", RunOptions(), lambda _: None, Event())
     assert report["frames"] == 25 and report["confirmed"] == 1

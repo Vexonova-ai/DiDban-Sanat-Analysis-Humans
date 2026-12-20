@@ -1,9 +1,37 @@
 """Ordered, bounded stage transport with cooperative cancellation and error propagation."""
 
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from queue import Empty, Full, Queue
 from threading import Event, Thread
+from time import perf_counter
+
+from src.pipeline.profiling import QueueProfile, RunProfiler
+
+
+class _ProfiledQueue(Queue):
+    """Record queue mutations under Queue's own mutex, excluding the end token."""
+
+    def __init__(self, capacity: int, end: object, profile: QueueProfile) -> None:
+        super().__init__(capacity)
+        self.end = end
+        self.profile = profile
+        self.enqueued_at: deque[float] = deque()
+        self.draining = False
+
+    def _put(self, item: object) -> None:
+        super()._put(item)
+        if item is not self.end:
+            now = perf_counter()
+            self.enqueued_at.append(now)
+            self.profile.push(now)
+
+    def _get(self) -> object:
+        item = super()._get()
+        if item is not self.end:
+            self.profile.pop(perf_counter(), self.enqueued_at.popleft(), discarded=self.draining)
+        return item
 
 
 @contextmanager
@@ -12,6 +40,8 @@ def staged_frames[T, U](
     transform: Callable[[T], U],
     cancel: Event,
     capacity: int = 8,
+    *,
+    profiler: RunProfiler | None = None,
 ) -> Iterator[Iterator[U]]:
     """Run two producers while the caller owns the third, consuming stage.
 
@@ -21,27 +51,45 @@ def staged_frames[T, U](
     """
     if type(capacity) is not int or capacity < 1:
         raise ValueError("Queue capacity must be positive")
-    incoming: Queue = Queue(capacity)
-    outgoing: Queue = Queue(capacity)
     errors: Queue[BaseException] = Queue()
     stopped = Event()
     end = object()
+    incoming: Queue = (
+        _ProfiledQueue(capacity, end, profiler.queue("detection_to_tracking", capacity))
+        if profiler is not None
+        else Queue(capacity)
+    )
+    outgoing: Queue = (
+        _ProfiledQueue(capacity, end, profiler.queue("tracking_to_consumer", capacity))
+        if profiler is not None
+        else Queue(capacity)
+    )
 
     def active() -> bool:
         return not (stopped.is_set() or cancel.is_set())
 
     def put(queue: Queue, value: object) -> None:
+        measured = isinstance(queue, _ProfiledQueue) and value is not end
+        started = perf_counter() if measured else 0.0
         while active():
             try:
                 queue.put(value, timeout=0.05)
+                if measured:
+                    queue.profile.put_wait.append(perf_counter() - started)
                 return
             except Full:
                 pass
+        if measured:
+            queue.profile.aborted_put_wait.append(perf_counter() - started)
 
     def take(queue: Queue) -> object:
+        measured = isinstance(queue, _ProfiledQueue)
+        started = perf_counter() if measured else 0.0
         while active():
             try:
                 value = queue.get(timeout=0.05)
+                if measured and value is not end:
+                    queue.profile.get_wait.append(perf_counter() - started)
                 return value if active() else end
             except Empty:
                 pass
@@ -111,8 +159,12 @@ def staged_frames[T, U](
         packets.close()
         # Release abandoned frame and crop references even if the caller kept the iterator.
         for queue in (incoming, outgoing):
+            if isinstance(queue, _ProfiledQueue):
+                queue.draining = True
             while not queue.empty():
                 queue.get_nowait()
+            if isinstance(queue, _ProfiledQueue):
+                queue.profile.finish(perf_counter())
     # A worker may have failed while cancellation or early consumer exit was joining it.
     if not errors.empty():
         raise errors.get()

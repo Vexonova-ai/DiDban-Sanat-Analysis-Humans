@@ -58,6 +58,13 @@ processing wall time and FPS include that waiting; source FPS is video metadata.
 Upstream inference can overlap display waiting, so subtracting the display wait from
 wall time would not establish isolated inference throughput.
 
+`displayed_frames` counts unique annotated images presented through OpenCV's GUI event
+loop. `display_fps` is the number of intervals between the first and last such image
+divided by their monotonic time span, or null if fewer than two images were presented.
+Headless runs report zero displayed frames and null display FPS. The optional exported
+video uses `output_playback_fps` at source rate. For controlled per-stage latency and
+sequential/threaded comparisons, use [the benchmark command](benchmark.md).
+
 ## Argument reference
 
 | Argument | Behavior |

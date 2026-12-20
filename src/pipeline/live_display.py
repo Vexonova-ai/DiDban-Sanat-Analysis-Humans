@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from queue import Empty, Queue
 from threading import Event
+from time import perf_counter
 
 import numpy as np
 
@@ -14,6 +15,7 @@ class _DisplayFrame:
     image: np.ndarray
     stats: dict
     acknowledged: Event
+    presented_at: float | None = None
 
 
 class LiveDisplay:
@@ -24,14 +26,15 @@ class LiveDisplay:
         self._frames: Queue[_DisplayFrame] = Queue(maxsize=1)
         self.title = "DiDban Human Analytics"
 
-    def present(self, image: np.ndarray, stats: dict) -> None:
+    def present(self, image: np.ndarray, stats: dict) -> float | None:
         """Wait for the GUI to show this frame, or for cancellation."""
         if self.cancel.is_set():
-            return
+            return None
         pending = _DisplayFrame(image, stats, Event())
         self._frames.put_nowait(pending)
         while not self.cancel.is_set() and not pending.acknowledged.wait(0.05):
             pass
+        return pending.presented_at
 
     def _render(self, pending: _DisplayFrame, paused: bool) -> np.ndarray:
         import cv2
@@ -54,7 +57,7 @@ class LiveDisplay:
         cv2.putText(image, controls, (7, 37), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (200, 220, 255), 1)
         return image
 
-    def run(self, process: Callable[[Callable[[np.ndarray, dict], None]], dict]) -> dict:
+    def run(self, process: Callable[[Callable[[np.ndarray, dict], float | None]], dict]) -> dict:
         """Run inference off the GUI thread; close and join on every exit path."""
         import cv2
 
@@ -80,6 +83,8 @@ class LiveDisplay:
                                 latest = pending
                                 cv2.imshow(self.title, self._render(latest, paused))
                         key = cv2.waitKey(10) & 0xFF
+                        if pending is not None and pending.presented_at is None:
+                            pending.presented_at = perf_counter()
                         if key in (ord("q"), ord("Q"), 27):
                             self.cancel.set()
                         elif key == ord(" "):

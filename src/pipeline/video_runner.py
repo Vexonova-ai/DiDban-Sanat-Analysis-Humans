@@ -3,6 +3,7 @@
 import json
 import math
 from collections.abc import Callable, Iterator
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from threading import Event, Lock
@@ -16,6 +17,7 @@ from src.core.exceptions import PipelineError
 from src.core.schemas import ConfirmedPerson, DetectionPacket, FrameData, TrackedPerson
 from src.pipeline.configuration import RunOptions, resolve_device
 from src.pipeline.preview import PreviewStore
+from src.pipeline.profiling import RunProfiler
 from src.pipeline.workers import sequential_frames, staged_frames
 
 FASHION_REVISION = "584abc1e1d260e23c0fc627c5217a09b2b461046"
@@ -51,21 +53,29 @@ class VideoRunner:
         cancel: Event,
         *,
         preview_store: PreviewStore | None = None,
-        frame_sink: Callable[[np.ndarray, dict], None] | None = None,
+        frame_sink: Callable[[np.ndarray, dict], float | None] | None = None,
+        profiler: RunProfiler | None = None,
     ) -> dict:
         """Process ordered frames; a synchronous frame sink receives read-only annotated images."""
         if not self._run_lock.acquire(blocking=False):
             raise RuntimeError("This inference runtime is already processing a video")
         try:
-            return self._run(
-                video,
-                root,
-                options,
-                emit,
-                cancel,
-                preview_store=preview_store,
-                frame_sink=frame_sink,
-            )
+            if profiler is not None:
+                profiler.begin()
+            try:
+                return self._run(
+                    video,
+                    root,
+                    options,
+                    emit,
+                    cancel,
+                    preview_store=preview_store,
+                    frame_sink=frame_sink,
+                    profiler=profiler,
+                )
+            finally:
+                if profiler is not None:
+                    profiler.finish()
         finally:
             self._run_lock.release()
 
@@ -78,7 +88,8 @@ class VideoRunner:
         cancel: Event,
         *,
         preview_store: PreviewStore | None,
-        frame_sink: Callable[[np.ndarray, dict], None] | None,
+        frame_sink: Callable[[np.ndarray, dict], float | None] | None,
+        profiler: RunProfiler | None,
     ) -> dict:
         import cv2
 
@@ -105,12 +116,16 @@ class VideoRunner:
         try:
             fps, count = probe.get(cv2.CAP_PROP_FPS), probe.get(cv2.CAP_PROP_FRAME_COUNT)
             if not probe.isOpened() or not math.isfinite(fps) or fps <= 0:
+                if profiler is not None:
+                    profiler.fail("source_probe")
                 raise ValueError("Cannot decode this video or determine its frame rate")
         finally:
             probe.release()
-        total = int(count) if math.isfinite(count) and count > 0 else None
+        source_count = int(count) if math.isfinite(count) and count > 0 else None
+        total = source_count
         if total is not None and options.max_frames is not None:
             total = min(total, options.max_frames)
+        excluded = source_count - total if source_count is not None and total is not None else None
         cancelled_before_processing = {
             "state": "cancelled",
             "phase": "Stopped",
@@ -126,6 +141,9 @@ class VideoRunner:
             "options": asdict(options),
             "total": total,
             "input_fps": fps,
+            "source_reported_frames": source_count,
+            "source_limit_excluded_frames": excluded,
+            "termination_reason": "cancelled",
         }
         if cancel.is_set():
             return cancelled_before_processing
@@ -150,6 +168,9 @@ class VideoRunner:
             options.detector_image_size,
             options.use_reid,
             options.fashion_enabled,
+        )
+        settings_status["model_cache_reused"] = (
+            self._inference is not None and self._inference_key == inference_key
         )
         if self._inference is None or self._inference_key != inference_key:
             self._inference = None
@@ -216,6 +237,10 @@ class VideoRunner:
         confirmations = []
         tracked_observations = 0
         display_wait_seconds = 0.0
+        displayed_frames = 0
+        first_display = last_display = None
+        if profiler is not None:
+            profiler.begin_processing(device)
         frames, started = 0, perf_counter()
         decoded_frames, detected_frames, tracked_frames, confirmed_count = 0, 0, 0, 0
         preview_warning = None
@@ -227,16 +252,27 @@ class VideoRunner:
                 while options.max_frames is None or decoded_frames < options.max_frames:
                     if cancel.is_set():
                         break
-                    frame = reader.read()
+                    decode_started = perf_counter() if profiler is not None else 0.0
+                    try:
+                        frame = reader.read()
+                    except BaseException:
+                        if profiler is not None:
+                            profiler.fail("decode")
+                        raise
                     if frame is None:
                         break
                     if frame.frame_id != decoded_frames:
                         raise PipelineError("Video frames must be contiguous and ordered")
+                    if profiler is not None:
+                        profiler.decoded(frame.frame_id, decode_started)
                     decoded_frames += 1
                     if cancel.is_set():
                         break
                     step = perf_counter()
-                    packet = detection.process(frame)
+                    with (
+                        profiler.measure("detection", inference=True) if profiler else nullcontext()
+                    ):
+                        packet = detection.process(frame)
                     timings["detection"] += perf_counter() - step
                     detected_frames += 1
                     yield packet
@@ -249,14 +285,19 @@ class VideoRunner:
             if packet.frame.frame_id != tracked_frames:
                 raise PipelineError("Detection packets must be contiguous and ordered")
             step = perf_counter()
-            tracks, confirmed = tracking.process(packet)
+            with (
+                profiler.measure("tracking", inference=options.use_reid)
+                if profiler
+                else nullcontext()
+            ):
+                tracks, confirmed = tracking.process(packet)
             timings["tracking"] += perf_counter() - step
             tracked_frames += 1
             return packet.frame, tracks, confirmed
 
         threaded = options.execution_mode == "threaded"
         transport = (
-            staged_frames(detect_frames, track_frame, cancel, options.queue_size)
+            staged_frames(detect_frames, track_frame, cancel, options.queue_size, profiler=profiler)
             if threaded
             else sequential_frames(detect_frames, track_frame, cancel)
         )
@@ -277,102 +318,124 @@ class VideoRunner:
                     for person in confirmed:
                         if fashion is None:
                             break
-                        parsed = fashion.predict(person)
-                        storage.save(parsed)
-                        overlay = person.image.copy()
-                        mask_colors = {}
-                        for label, mask in parsed.masks.items():
-                            seed = crc32(label.encode("utf-8"))
-                            color = tuple(
-                                60 + ((seed >> shift) & 255) % 160 for shift in (0, 8, 16)
+                        with (
+                            profiler.measure("fashion", inference=True)
+                            if profiler
+                            else nullcontext()
+                        ):
+                            parsed = fashion.predict(person)
+                        with profiler.measure("storage") if profiler else nullcontext():
+                            storage.save(parsed)
+                            overlay = person.image.copy()
+                            mask_colors = {}
+                            for label, mask in parsed.masks.items():
+                                seed = crc32(label.encode("utf-8"))
+                                color = tuple(
+                                    60 + ((seed >> shift) & 255) % 160 for shift in (0, 8, 16)
+                                )
+                                mask_colors[label] = list(reversed(color))
+                                overlay[mask] = (
+                                    overlay[mask] * 0.6 + np.asarray(color) * 0.4
+                                ).astype(np.uint8)
+                            source_name = f"person-{person.person_id}-source.jpg"
+                            if not cv2.imwrite(str(root / source_name), person.image):
+                                raise OSError("Cannot save the selected source crop")
+                            image_name = f"person-{person.person_id}.jpg"
+                            if not cv2.imwrite(str(root / image_name), overlay):
+                                raise OSError("Cannot save a result preview")
+                            results.append(
+                                {
+                                    "person_id": person.person_id,
+                                    "frame_id": person.frame_id,
+                                    "timestamp": person.timestamp,
+                                    "image": image_name,
+                                    "source_image": source_name,
+                                    "mask_colors": mask_colors,
+                                    "attributes": parsed.attributes,
+                                    "labels": list(parsed.masks),
+                                }
                             )
-                            mask_colors[label] = list(reversed(color))
-                            overlay[mask] = (overlay[mask] * 0.6 + np.asarray(color) * 0.4).astype(
-                                np.uint8
-                            )
-                        source_name = f"person-{person.person_id}-source.jpg"
-                        if not cv2.imwrite(str(root / source_name), person.image):
-                            raise OSError("Cannot save the selected source crop")
-                        image_name = f"person-{person.person_id}.jpg"
-                        if not cv2.imwrite(str(root / image_name), overlay):
-                            raise OSError("Cannot save a result preview")
-                        results.append(
-                            {
-                                "person_id": person.person_id,
-                                "frame_id": person.frame_id,
-                                "timestamp": person.timestamp,
-                                "image": image_name,
-                                "source_image": source_name,
-                                "mask_colors": mask_colors,
-                                "attributes": parsed.attributes,
-                                "labels": list(parsed.masks),
-                            }
-                        )
                         if person.frame_id == frame.frame_id:
                             current_masks.append(parsed)
-                    image = renderer.render(frame, tracks, current_masks)
-                    if options.output_width and image.shape[1] > options.output_width:
-                        height = max(
-                            2, round(image.shape[0] * options.output_width / image.shape[1])
-                        )
-                        height -= height % 2
-                        image = cv2.resize(image, (options.output_width, height))
-                    if options.export_video:
-                        if writer is None:
-                            codec = "VP80" if options.video_format == "webm" else "MJPG"
-                            writer = cv2.VideoWriter(
-                                str(root / video_name),
-                                cv2.VideoWriter_fourcc(*codec),
-                                fps,
-                                (image.shape[1], image.shape[0]),
+                    with profiler.measure("render") if profiler else nullcontext():
+                        image = renderer.render(frame, tracks, current_masks)
+                        if options.output_width and image.shape[1] > options.output_width:
+                            height = max(
+                                2, round(image.shape[0] * options.output_width / image.shape[1])
                             )
-                            if not writer.isOpened():
-                                raise RuntimeError(
-                                    f"Cannot encode {options.video_format.upper()} video at "
-                                    f"{root / video_name}; check the output path or choose "
-                                    "another format"
+                            height -= height % 2
+                            image = cv2.resize(image, (options.output_width, height))
+                    if options.export_video:
+                        with profiler.measure("encode") if profiler else nullcontext():
+                            if writer is None:
+                                codec = "VP80" if options.video_format == "webm" else "MJPG"
+                                writer = cv2.VideoWriter(
+                                    str(root / video_name),
+                                    cv2.VideoWriter_fourcc(*codec),
+                                    fps,
+                                    (image.shape[1], image.shape[0]),
                                 )
-                        writer.write(image)
+                                if not writer.isOpened():
+                                    raise RuntimeError(
+                                        f"Cannot encode {options.video_format.upper()} video at "
+                                        f"{root / video_name}; check the output path or choose "
+                                        "another format"
+                                    )
+                            writer.write(image)
                     timings["fashion_storage_render"] += perf_counter() - step
                     frames += 1
                     if frame_sink is not None and not cancel.is_set():
                         display_started = perf_counter()
                         elapsed = display_started - started
-                        frame_sink(
-                            image,
-                            {
-                                "frames": frames,
-                                "total": total,
-                                "input_fps": fps,
-                                "processing_fps": frames / elapsed if elapsed else 0,
-                                "device": device,
-                                "people": len(seen),
-                            },
-                        )
+                        with profiler.measure("display_wait") if profiler else nullcontext():
+                            presented_at = frame_sink(
+                                image,
+                                {
+                                    "frames": frames,
+                                    "total": total,
+                                    "input_fps": fps,
+                                    "processing_fps": frames / elapsed if elapsed else 0,
+                                    "device": device,
+                                    "people": len(seen),
+                                },
+                            )
+                        if isinstance(presented_at, float) and math.isfinite(presented_at):
+                            displayed_frames += 1
+                            if first_display is None:
+                                first_display = presented_at
+                            last_display = presented_at
                         display_wait_seconds += perf_counter() - display_started
                     if frames == 1 or frames % 5 == 0 or confirmed:
-                        if preview_store.publish(frame.frame_id, image):
-                            preview_warning = None
-                        else:
-                            preview_warning = (
-                                "Live preview encoding failed; analysis is continuing."
-                            )
+                        with profiler.measure("preview") if profiler else nullcontext():
+                            if preview_store.publish(frame.frame_id, image):
+                                preview_warning = None
+                            else:
+                                preview_warning = (
+                                    "Live preview encoding failed; analysis is continuing."
+                                )
                         elapsed = perf_counter() - started
-                        emit(
-                            {
-                                "phase": "Analyzing video",
-                                "frames": frames,
-                                "total": total,
-                                "people": len(seen),
-                                "confirmed": confirmed_count,
-                                "results": list(results),
-                                "elapsed": elapsed,
-                                "processing_fps": frames / elapsed,
-                                "preview_warning": preview_warning,
-                            }
-                        )
+                        with profiler.measure("progress") if profiler else nullcontext():
+                            emit(
+                                {
+                                    "phase": "Analyzing video",
+                                    "frames": frames,
+                                    "total": total,
+                                    "people": len(seen),
+                                    "confirmed": confirmed_count,
+                                    "results": list(results),
+                                    "elapsed": elapsed,
+                                    "processing_fps": frames / elapsed,
+                                    "preview_warning": preview_warning,
+                                }
+                            )
+                    if profiler is not None:
+                        profiler.completed(frame.frame_id)
             if frames == 0 and not cancel.is_set():
+                if profiler is not None:
+                    profiler.fail("decode")
                 raise ValueError("The video contains no decodable frames")
+            if profiler is not None:
+                profiler.end_processing()
         except BaseException:
             # A failed inference may leave a cached native model in an unusable state.
             self._inference = None
@@ -386,6 +449,17 @@ class VideoRunner:
                 tracking.reset()
         elapsed = perf_counter() - started
         latest = preview_store.snapshot()
+        if cancel.is_set():
+            termination = "cancelled"
+        elif options.max_frames is not None and decoded_frames >= options.max_frames:
+            termination = "frame_limit"
+        elif source_count is not None and decoded_frames < source_count:
+            termination = "decoder_ended_before_reported_count"
+        else:
+            termination = "decoder_end"
+        display_fps = None
+        if displayed_frames > 1 and last_display > first_display:
+            display_fps = (displayed_frames - 1) / (last_display - first_display)
         report = {
             "state": "cancelled" if cancel.is_set() else "completed",
             "execution": (
@@ -401,6 +475,9 @@ class VideoRunner:
             "tracked_frames": tracked_frames,
             "abandoned_frames": decoded_frames - frames,
             "skipped_frames": 0,
+            "source_reported_frames": source_count,
+            "source_limit_excluded_frames": excluded,
+            "termination_reason": termination,
             "total": total,
             "people": len(seen),
             "tracked_observations": tracked_observations,
@@ -411,6 +488,9 @@ class VideoRunner:
             "elapsed": elapsed,
             "elapsed_seconds": elapsed,
             "display_wait_seconds": display_wait_seconds,
+            "displayed_frames": displayed_frames,
+            "display_fps": display_fps,
+            "output_playback_fps": fps if options.export_video and frames else None,
             "processing_fps": frames / elapsed if elapsed else 0,
             "video": video_name if options.export_video and frames else None,
             "preview_frame": latest.frame_id if latest is not None else None,

@@ -21,9 +21,10 @@ from src.pipeline.video_runner import (
 )
 
 
-def build_parser(*, legacy: bool = False) -> argparse.ArgumentParser:
-    """Define the standalone interface and the existing diagnostic's compatibility defaults."""
-    parser = argparse.ArgumentParser(description=__doc__)
+def build_parser(*, legacy: bool = False, benchmark: bool = False) -> argparse.ArgumentParser:
+    """Share local model and pipeline options across CLI and benchmark entry points."""
+    description = "Compare sequential and threaded video processing" if benchmark else __doc__
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("video", type=Path, help="Local input video")
     parser.add_argument("--config", type=Path, default=Path("configs/pipeline.yaml"))
     parser.add_argument("--detector-weights", type=Path, default=Path("weights/yolov8n.pt"))
@@ -35,26 +36,36 @@ def build_parser(*, legacy: bool = False) -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-frames",
         type=int,
-        default=300 if legacy else None,
-        help="Limit processed frames (standalone default: entire input)",
+        default=300 if legacy or benchmark else None,
+        help="Limit processed frames (default: 300)"
+        if legacy or benchmark
+        else "Limit processed frames (default: entire input)",
     )
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path("outputs" if legacy else "outputs/cli"),
-        help="Parent directory for a new processing session",
+        default=Path("outputs/benchmarks" if benchmark else "outputs" if legacy else "outputs/cli"),
+        help="Directory for the benchmark JSON report"
+        if benchmark
+        else "Parent directory for a new processing session",
     )
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--live", action="store_true", help="Show annotated frames in OpenCV")
-    mode.add_argument(
-        "--headless", dest="live", action="store_false", help="Process without a window (default)"
-    )
+    if not benchmark:
+        mode = parser.add_mutually_exclusive_group()
+        mode.add_argument("--live", action="store_true", help="Show annotated frames in OpenCV")
+        mode.add_argument(
+            "--headless",
+            dest="live",
+            action="store_false",
+            help="Process without a window (default)",
+        )
     parser.set_defaults(live=False)
     parser.add_argument(
         "--export",
         action=argparse.BooleanOptionalAction,
         default=legacy,
-        help="Write an annotated video into the session directory",
+        help="Include video encoding in each trial (temporary artifacts)"
+        if benchmark
+        else "Write an annotated video into the session directory",
     )
     parser.add_argument("--format", choices=("webm", "avi"), default="avi" if legacy else "webm")
     parser.add_argument(
@@ -64,11 +75,14 @@ def build_parser(*, legacy: bool = False) -> argparse.ArgumentParser:
         default=0 if legacy else 1280,
         help="Maximum rendered width; 0 preserves size",
     )
-    parser.add_argument(
-        "--execution-mode",
-        choices=("threaded", "sequential"),
-        default="sequential" if legacy else None,
-    )
+    if not benchmark:
+        parser.add_argument(
+            "--execution-mode",
+            choices=("threaded", "sequential"),
+            default="sequential" if legacy else None,
+        )
+    else:
+        parser.set_defaults(execution_mode=None)
     parser.add_argument("--queue-size", type=int)
     parser.add_argument("--image-size", type=int)
     parser.add_argument("--confidence", type=float)
@@ -81,44 +95,38 @@ def build_parser(*, legacy: bool = False) -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
-    """Validate settings, run the shared runtime and print measured progress and outputs."""
-    parser = build_parser(legacy=legacy)
-    args = parser.parse_args(argv)
-    try:
-        defaults = RunOptions.from_yaml(args.config)
-        overrides = {
-            "device": args.device,
-            "execution_mode": args.execution_mode,
-            "queue_size": args.queue_size,
-            "detector_image_size": args.image_size,
-            "detector_confidence": args.confidence,
-            "confirmation_frames": args.confirmation_frames,
-            "buffer_ttl_seconds": args.buffer_ttl,
-            "min_sharpness": args.min_sharpness,
-            "reid_refresh_frames": args.reid_refresh_frames,
-        }
-        options = replace(
-            defaults,
-            **{key: value for key, value in overrides.items() if value is not None},
-            max_frames=args.max_frames,
-            output_width=args.output_width,
-            export_video=args.export,
-            video_format=args.format,
-            use_reid=defaults.use_reid and not args.no_reid,
-            fashion_enabled=defaults.fashion_enabled and not args.no_fashion,
-        )
-        required = [args.video, args.detector_weights]
-        if options.use_reid:
-            required.append(args.reid_weights)
-        for path in required:
-            if not path.is_file():
-                raise ValueError(f"Required local file is missing: {path}")
-        if not args.fashion_model.strip() or not args.fashion_revision.strip():
-            raise ValueError("Fashion model and revision must be nonempty")
-    except (OSError, ValueError) as error:
-        parser.error(str(error))
-
+def load_run_options(args: argparse.Namespace) -> tuple[ModelPaths, RunOptions]:
+    """Merge validated YAML settings and explicit CLI overrides; verify local inputs."""
+    defaults = RunOptions.from_yaml(args.config)
+    overrides = {
+        "device": args.device,
+        "execution_mode": args.execution_mode,
+        "queue_size": args.queue_size,
+        "detector_image_size": args.image_size,
+        "detector_confidence": args.confidence,
+        "confirmation_frames": args.confirmation_frames,
+        "buffer_ttl_seconds": args.buffer_ttl,
+        "min_sharpness": args.min_sharpness,
+        "reid_refresh_frames": args.reid_refresh_frames,
+    }
+    options = replace(
+        defaults,
+        **{key: value for key, value in overrides.items() if value is not None},
+        max_frames=args.max_frames,
+        output_width=args.output_width,
+        export_video=args.export,
+        video_format=args.format,
+        use_reid=defaults.use_reid and not args.no_reid,
+        fashion_enabled=defaults.fashion_enabled and not args.no_fashion,
+    )
+    required = [args.video, args.detector_weights]
+    if options.use_reid:
+        required.append(args.reid_weights)
+    for path in required:
+        if not path.is_file():
+            raise ValueError(f"Required local file is missing: {path}")
+    if not args.fashion_model.strip() or not args.fashion_revision.strip():
+        raise ValueError("Fashion model and revision must be nonempty")
     models = ModelPaths(
         args.detector_weights,
         args.reid_weights,
@@ -126,6 +134,18 @@ def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
         args.fashion_model,
         args.fashion_revision,
     )
+    return models, options
+
+
+def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
+    """Validate settings, run the shared runtime and print measured progress and outputs."""
+    parser = build_parser(legacy=legacy)
+    args = parser.parse_args(argv)
+    try:
+        models, options = load_run_options(args)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
     prefix = "tracking-check" if legacy else "session"
     root = args.output / f"{prefix}-{uuid4().hex}"
     runner = VideoRunner(models)
@@ -150,7 +170,7 @@ def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
             )
             last_progress = now
 
-    def process(frame_sink: Callable[[np.ndarray, dict], None] | None = None) -> dict:
+    def process(frame_sink: Callable[[np.ndarray, dict], float | None] | None = None) -> dict:
         return runner.run(args.video, root, options, emit, cancel, frame_sink=frame_sink)
 
     previous_handler = signal.signal(signal.SIGINT, lambda *_: cancel.set())
@@ -174,6 +194,11 @@ def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
     )
     if report.get("download"):
         print(f"Session results: {root}")
+    if report.get("display_fps") is not None:
+        print(
+            f"Display: {report['displayed_frames']} frames | "
+            f"{report['display_fps']:.2f} display FPS"
+        )
     return 130 if report["state"] == "cancelled" else 0
 
 
