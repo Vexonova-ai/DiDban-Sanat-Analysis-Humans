@@ -646,4 +646,6 @@ Phase 5 - fashion analysis and structured outputs. Await authorization.
 
 ### Commit reference
 
-The Phase 4 implementation commit hash will be recorded after the local commit is created.
+Phase 4 implementation commit: `00d5668da031bfb20fe737bce698ad207129fb91`
+(`feat(benchmark): profile shared pipeline and compare execution modes`). A subsequent
+progress-only commit records this reference. Both commits are local.
