@@ -870,4 +870,6 @@ Phase 7 - testing and integration. Await authorization.
 
 ### Commit reference
 
-The Phase 6 implementation commit hash will be recorded following successful validation.
+Phase 6 implementation commit `747a41cfed9bfe12bf2e9ea8e20f33d452767a9b`
+(`feat(dashboard): add responsive session analytics and live telemetry`). A subsequent
+progress-only commit records this reference. Both commits are local.
