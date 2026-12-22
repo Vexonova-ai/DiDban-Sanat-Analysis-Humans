@@ -19,6 +19,7 @@ from src.pipeline.video_runner import (
     ModelPaths,
     RunOptions,
     VideoRunner,
+    failure_termination_reason,
 )
 
 
@@ -231,7 +232,8 @@ def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
         else:
             report = process()
     except Exception as error:
-        print(f"Analysis failed: {error}", file=sys.stderr, flush=True)
+        reason = failure_termination_reason(profiler)
+        print(f"Analysis failed ({reason}): {error}", file=sys.stderr, flush=True)
         return 1
     finally:
         signal.signal(signal.SIGINT, previous_handler)
@@ -241,6 +243,11 @@ def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
         f"{report.get('elapsed', 0):.2f} s processing time | "
         f"{report.get('display_wait_seconds', 0):.2f} s display wait"
     )
+    print(f"Termination: {report['termination_reason']}")
+    if report.get("error"):
+        print(report["error"], file=sys.stderr, flush=True)
+    if report.get("source_metadata_warning"):
+        print(report["source_metadata_warning"], file=sys.stderr, flush=True)
     if report.get("download"):
         print(f"Session results: {root}")
     if report.get("encoding"):
@@ -276,7 +283,7 @@ def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
             f"Display: {report['displayed_frames']} frames | "
             f"{report['display_fps']:.2f} display FPS"
         )
-    return 130 if report["state"] == "cancelled" else 0
+    return {"completed": 0, "cancelled": 130, "failed": 1}[report["state"]]
 
 
 if __name__ == "__main__":

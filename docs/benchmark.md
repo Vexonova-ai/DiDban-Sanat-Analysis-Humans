@@ -107,11 +107,13 @@ minus completed), and `skipped_frames` (deliberate frame skips, currently zero).
 `dropped_frames` aliases abandoned frames in benchmark reports. An intentional frame
 limit is separate from skipping/dropping decoded frames; `source_limit_excluded_frames`
 is the estimated unrequested tail from source metadata, or null when unavailable.
-`termination_reason` distinguishes a frame limit, cancellation, decoder end and decoder
-end before reported frame count. OpenCV can signal either EOF or a decode problem via
-the same false return; an early end is marked explicitly, and raised read failures
-identify the decode stage in the failed profile. A failed trial retains completed
-stage counts and available timing evidence without claiming successful throughput.
+`termination_reason` distinguishes a frame limit, cancellation, decoder end, premature
+decoder end, no decodable frames, and raised source/decoder/processing failures.
+OpenCV can signal either EOF or a decode problem via the same false return. An early
+end before the reported count and requested limit fails the trial and prevents a speedup
+comparison. `source_frame_count_status` and `source_metadata_warning` describe the
+evidence available from the source metadata. A failed trial retains available timing
+and count evidence without claiming successful throughput.
 
 ### Queue utilization
 

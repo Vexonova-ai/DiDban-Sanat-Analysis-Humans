@@ -85,7 +85,8 @@ session counts and a direct results download.
 - Active tracks and pending IDs describe resolved tracks in the latest
   processed frame, or the last processed frame after completion. Confirmed
   IDs are cumulative within one session, and analyzed identities count
-  completed clothing results.
+  completed clothing results. Reflections and fragmented tracks can create
+  additional session IDs, so these counts cannot establish unique physical people.
 - Source FPS and output playback FPS describe media rates. Processing FPS
   counts completed analysis frames over processing wall time.
 - Preview display FPS measures unique loaded JPEG updates in the visible
@@ -323,7 +324,9 @@ the current architecture; detection and tracker advancement occur for each input
 The card list now includes every predicted foreground category, including regions
 below the attribute extractor's 1% crop-area presence threshold. Previously those
 small regions were hidden in the list even when their masks existed (for example,
-shoes). Coverage is not model confidence. Attribute flags and stored masks retain
+shoes). The segmentation details label below-threshold garment predictions explicitly,
+including those close to 1% that would round up for display. Coverage is crop area.
+Attribute flags and stored masks retain
 their existing semantics. Overlay colors are stable by category across people;
 colored chip borders provide a legend. Use Show original crop to compare segmentation
 with the actual selected source image.

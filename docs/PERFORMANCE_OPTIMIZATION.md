@@ -641,3 +641,232 @@ Cooperative cancellation continues to wait for active native operations.
 
 Phase 2 is complete at the local checkpoint. Await authorization before any
 further optimization phase.
+
+## Phase 4 - Correctness, robustness and model-output validation
+
+The Phase 3 checkpoint (`83bc6b3`) was the starting point for this validation.
+The acceptance findings in the Phase 4 request, the dashboard's region-inspection
+notes and the earlier fashion smoke and dashboard checks informed the tests.
+The runtime used the existing local PyTorch 2.9.0+cu128, YOLOv8n, ByteTrack, OSNet,
+and pinned SegFormer checkpoint on the RTX 4050 Laptop GPU. All active CUDA models
+reported FP32. The three-stage execution, model settings and one-time selection
+of a confirmed fashion observation remain in use.
+
+### Decoder termination and failure handling
+
+Previously, `decoder_ended_before_reported_count` was assigned to the report's
+termination reason, while the terminal state was still `completed` and the CLI
+returned 0. OpenCV's `VideoCapture.read()` can return false for both EOF and a
+decoding problem. A container's reported frame count can also be incorrect.
+The shared runner now fails conservatively when the decoder stops before both
+the available positive count and the configured frame limit. The fully processed
+prefix is finalized, including any independently verified annotated video. Its
+report, structured metadata and archive identify the failed state. The dashboard
+shows the failure, allows downloading the partial artifacts and distinguishes
+those artifacts from a completed session. The benchmark excludes failed trials
+from a speedup comparison.
+
+| Condition | State | Termination reason | CLI exit |
+| --- | --- | --- | ---: |
+| EOF at reported count | Completed | `decoder_end` | 0 |
+| Requested limit reached | Completed | `frame_limit` | 0 |
+| Cooperative user cancellation | Cancelled | `cancelled` | 130 |
+| EOF before available count and limit | Failed | `decoder_ended_before_reported_count` | 1 |
+| No decoded frames with unavailable count | Failed | `no_decodable_frames` | 1 |
+| Source probe or raised decoder error | Failed | `source_probe_failed` / `decoder_failure` | 1 |
+| Other runtime exception | Failed | `processing_failure` | 1 |
+| Nonempty EOF with unavailable or underreported count | Completed with metadata warning | `decoder_end` | 0 |
+| Invalid arguments or missing required local CLI file | Argument error | CLI validation | 2 |
+
+The additive `source_frame_count_status` field uses `matched`, `not_verified`,
+`unavailable`, `underreported` or `overreported_or_incomplete`. A limit or
+cancellation cannot verify the entire source. A count mismatch can indicate
+inaccurate metadata or a damaged source. A decoded count exceeding the metadata
+proves that the reported count was too small. When the metadata is unavailable,
+successful nonempty EOF is qualified by a warning. A false decoder return at
+the reported count is still only as reliable as the container and backend.
+The counters continue to distinguish successfully decoded frames from actually
+processed frames and abandoned decoded frames.
+
+Actual input validation used a generated 25-frame, 30 FPS MJPEG AVI and shortened
+copies of its bytes. The 60%-length copy opened with a reported count of 25 and
+delivered 14 frames. The CLI returned 1, wrote a failed report and finalized an
+OpenCV/FFmpeg MJPG AVI verified at 14 frames. With the same truncated source and
+a 10-frame limit, the CLI completed ten frames and returned 0. A severely
+truncated copy could not be opened and returned 1 (`source_probe_failed`), and a
+missing detector checkpoint returned 2 during CLI validation. The loopback HTTP
+dashboard independently returned the failed 14-frame job and downloadable ZIP
+with valid CRCs, then a failed unreadable-input job, then a successful 25-frame
+blank-input job using the cached CUDA models. All three dashboard upload copies
+were removed with retention disabled.
+
+### Anonymous tracking observations
+
+Two representative local clips were inspected from the original footage and
+the actual detector/tracker output. Diagnostic instrumentation recorded boxes,
+frame IDs, confirmation events and association decisions in ignored local
+outputs. Selected annotated frames and crowded or transition frames were
+reviewed visually. There are no labeled per-frame object annotations, and the
+observations below are a manual audit of these clips.
+
+| Clip | Source | Detector boxes | Resolved observations | Confirmed IDs | Visual observation |
+| --- | --- | ---: | ---: | ---: | --- |
+| `video2.mp4` | 401 frames, 30 FPS, 2560×1440 | 1,873 | 1,827 | 6 | Three people and their three mirror reflections |
+| `video3.mp4` | 496 frames, 24 FPS, 2560×1440 | 991 | 932 | 4 | Two people, each assigned a new ID after obstruction |
+
+In `video2.mp4`, the reflective wall produces three simultaneous, spatially
+distinct reflected detections. These account for three of the six confirmed
+IDs. All six anonymous IDs had exactly one ByteTrack ID. Tracks first resolved
+at frame 4 and confirmed at frame 18 after 15 distinct valid observations.
+Each selected source frame preceded confirmation and was among those observations.
+One track missed frame 339 and resumed at frame 340 with the same ID. Reflected
+tracks left the image earlier than the actual people. The six IDs remained
+associated with the same direct or reflected subjects in the inspected frames.
+Extra low-confidence partial detections appeared on frames 203–207 and 235 near
+the clipped reflections at the left edge, without creating additional confirmed
+IDs. No pair of returned detection boxes reached IoU 0.7 in either clip
+(maximum approximately 0.498 in each). There were no duplicate resolved person
+IDs within any delivered frame. This overlap check cannot detect separate
+reflection boxes as duplicates of physical people.
+
+In `video3.mp4`, overlapping boxes remained associated with their respective
+subjects during the unobstructed walk. Near frame 430, the foreground obstruction
+masked portions of both people. The original tracks last resolved at frames 419
+and 448. New tracks resolved at frames 458 and 463, respectively, and each
+confirmed after 15 valid observations (frames 472 and 477). Manual review of the
+emerging subjects shows fragmentation of the original two identities. An
+independent repeat recorded the two new association decisions as
+`new_below_threshold`. Their best cosine similarities were 0.672 and 0.622,
+below the configured 0.75 threshold. For the first new track, the strongest
+candidate was the other person's old identity. Decreasing the threshold could
+therefore create incorrect associations. The current thresholds and anonymous
+session constraints remain in place. Reflection handling and appearance matching
+through severe occlusion need labeled validation before model or association
+tuning. These clips establish specific observed limitations, with no formal
+ID-switch, recall or precision estimate.
+
+### Segmentation, clothing attributes and source provenance
+
+The pinned SegFormer processor uses RGB input, 512×512 preprocessing, ImageNet
+mean `[0.485, 0.456, 0.406]` and standard deviation `[0.229, 0.224, 0.225]`, and
+`do_reduce_labels=False`. Inference used the qualified slow `SegformerImageProcessor`.
+The legacy ignored `reduce_labels` warning still occurs. All 18 class IDs were
+read from the checkpoint configuration, including Background (0), Left-shoe (9),
+Right-shoe (10), Left-leg (12), Right-leg (13), Left-arm (14), and Right-arm (15).
+For all six selected `video2.mp4` crops, the actual input tensors matched the
+processor's independent OpenCV BGR-to-RGB conversion path exactly. Independent
+model inference using the processor's semantic-segmentation postprocessing
+reproduced every retained foreground class mask at original crop size. The
+production implementation resizes logits with bilinear interpolation before
+argmax. Foreground masks were non-overlapping Boolean arrays with background
+and unpredicted classes omitted.
+
+The six lossless selected source arrays matched their original decoded bounding-box
+slices exactly. All 53 saved mask PNGs matched the in-memory Boolean masks, and
+each recorded pixel count and coverage matched the decoded PNG and selected crop
+area. The four selected `video3.mp4` crops and their 43 PNG masks also matched
+their original source slices and in-memory masks exactly. All 29 predicted
+`video2.mp4` garment regions passed an independent masked BGR-to-HSV
+dominant-color vote check. Colors are coarse image estimates affected by lighting,
+reflections and segmentation error. Color extraction returns `unknown` below 20
+masked pixels, independently of the garment presence threshold. The JSON, JSONL,
+persons CSV and category CSV preserved the selected source frame, bounding box and
+separate confirmation frame. Aggregate category counts, ratios, garment colors
+and identity color counts agreed with the underlying records. In the retained
+session, there were six person rows, 53 category rows and 29 aggregate rows, with
+valid archive CRCs. Source comparison was done before JPEG compression. A visual
+review of source crops and gallery overlays showed broadly aligned clothing
+regions with some imperfect part boundaries and accessory/footwear classifications.
+Anatomical left/right accuracy cannot be established without labeled masks.
+
+The disputed shoe counts are reproduced exactly. The presence threshold is 1%
+of the entire selected crop, including background. All six selected crops had
+nonempty masks for both shoe classes. The left-shoe coverage range was
+0.768–1.985%, so five of six met the threshold (83.33% prevalence). Right-shoe
+coverage ranged from 0.340–0.996%, so none met the threshold (0% prevalence).
+These are session-ID statistics and include reflections. The 0.996% region can
+round to 1.0% at one decimal place while failing the threshold. Right-shoe masks
+and estimated colors correctly remain available in segmentation details and CSV
+records, while the presence and garment-color aggregates exclude those regions.
+The dashboard now labels below-threshold predictions and shows coverage to three
+decimal places in the segmentation details. No class remapping, threshold
+change or model accuracy claim is justified by these observations.
+
+### Runtime isolation and refresh decision
+
+Three full 401-frame CUDA sessions of `video2.mp4` yielded the same observation,
+confirmation, selected-source and garment attribute signatures, independent
+session IDs, and no skipped or abandoned frames. The two metadata-only repeats
+reused the warmed models. A 25-frame black video produced no detections,
+confirmed IDs or clothing results. Cancellation on the progress callback at
+frame 20 processed 20 frames and abandoned eight decoded frames; the next
+independent 50-frame session confirmed six IDs again with the cached models.
+An explicit CPU run of the black video processed five frames, with all three
+models reporting CPU FP32. Device-resolution tests exercise Auto's CPU fallback
+when CUDA is unavailable, including error handling for an explicit CUDA request.
+
+| Run | Processing FPS | Wall time (s) | Processed / decoded | Abandoned | Confirmed / analyzed |
+| --- | ---: | ---: | --- | ---: | --- |
+| `video2.mp4`, cold diagnostic trace and retained crops/masks | 13.15 | 44.22 | 401 / 401 | 0 | 6 / 6 |
+| `video2.mp4`, first warmed metadata-only repeat | 22.30 | 18.15 | 401 / 401 | 0 | 6 / 6 |
+| `video2.mp4`, second warmed metadata-only repeat | 45.76 | 8.88 | 401 / 401 | 0 | 6 / 6 |
+| `video3.mp4`, cold diagnostic trace and retained crops/masks | 21.63 | 36.73 | 496 / 496 | 0 | 4 / 4 |
+| `video3.mp4`, warmed decision trace, metadata only | 17.06 | — | 496 / 496 | 0 | 4 / 4 |
+| Blank CUDA, warmed, metadata only | 98.66 | 0.31 | 25 / 25 | 0 | 0 / 0 |
+| Cancelled CUDA, metadata only | 20.28 | 1.09 | 20 / 28 | 8 | 6 / 6 |
+| Restart CUDA, 50-frame limit, metadata only | 36.23 | 1.47 | 50 / 50 | 0 | 6 / 6 |
+| Blank CPU, cold, five-frame limit, metadata only | 21.48 | 1.94 | 5 / 5 | 0 | 0 / 0 |
+
+The trace runs include local diagnostic copies, and retention and startup states
+differ from metadata-only runs. The rates demonstrate actual execution under
+varying runtime conditions, with no controlled before-and-after speedup claim.
+At the end of the three 401-frame sessions, the CUDA allocator reported 193.42 MiB
+allocated and 736 MiB reserved each time. Process RSS was 1,531.68, 1,514.20 and
+1,514.68 MiB, respectively, including the diagnostic process. The short repeats
+show consistent post-session GPU allocation and no upward RSS trend. Extended
+soak behavior on long, busy videos remains unverified.
+
+Periodic fashion refresh is deferred. The confirmation buffer intentionally
+emits one selected crop per anonymous identity, session metadata accepts one
+fashion record, and crop/overlay artifacts are immutable. Supporting periodic
+updates safely requires revision and aggregation contracts, provenance-aware
+retention and a bounded inference schedule. The Phase 2 warm SegFormer calls
+took approximately 62–66 ms per person in the fast regime, with slower calls
+under other runtime conditions. Repeated inference on several visible tracks
+could increase output-stage latency. No refresh throughput qualification was
+performed. The efficient default and source-frame-only overlay restriction stay
+in effect. Future refresh work requires separate authorization and comparison.
+
+All diagnostic traces, crops, masks and generated events remain in ignored
+`outputs/phase4-validation/`. The repository records aggregate measurements and
+decisions only. No pretrained weights or dependencies were changed.
+
+### Regression and workflow checks
+
+| Check | Result |
+| --- | --- |
+| Initial focused runner, decoder, storage, dashboard and profiling suite | 92 passed in 27.63 s. |
+| Full Windows inference suite, including opt-in pretrained CPU/CUDA, OSNet, FFmpeg and NVENC cases | 612 passed in 121.17 s, 100% measured core coverage. |
+| Full lightweight suite | 562 passed, 8 skipped in 35.79 s, 100% measured core coverage. Skips require the inference environment or optional encoders. |
+| Ruff lint/format (both environments), dashboard JavaScript syntax, Git diff checks | Passed. |
+| Actual loopback dashboard in an isolated headless Chrome profile | Failed 14-frame truncated input displayed the error and partial results download. A subsequent 50-frame CUDA run completed, showed six confirmed IDs and the expected left/right shoe statistics, with below-threshold region labels. No uncaught browser exceptions. |
+
+New regression cases cover both execution modes on premature EOF, zero decoded
+frames, unknown and underestimated source counts, configured limits, verified
+partial export, CLI error/cancellation exit status, dashboard HTTP failure state
+and artifact download, benchmark rejection, empty decoded images, people-free
+videos and distinct left/right shoe presence flags at the 1% boundary. Existing
+tests cover invalid boxes and crops, missing assets, distinct valid confirmation
+observations, lost-track lifetime and reuse, same-frame identity reservation,
+tracker/session reset, storage rollback and current-frame mask alignment.
+
+The initial diagnostic script incorrectly expected foreground masks to cover
+every crop pixel, then stopped at its assertion. Correcting the diagnostic to
+permit background pixels allowed the complete trace and all subsequent checks.
+The production masks followed the documented foreground-only contract.
+
+Phase 4 closes the decoder completion defect and records the model-output
+limitations observed on representative clips. Quantitative accuracy, safe
+reflection rejection, severe occlusion recovery, longer-running resource
+measurements, and optional fashion refresh remain open for a future authorized
+phase.

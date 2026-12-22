@@ -1,6 +1,7 @@
 """Actual decoding, tracking and output codecs with injected test-only inference."""
 
 import json
+import signal
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from threading import Event
@@ -13,8 +14,9 @@ import pytest
 from scripts.analyze_video import main as analyze_main
 from scripts.benchmark import main as benchmark_main
 from scripts.check_tracking import main as tracking_main
-from src.core.exceptions import StorageError
+from src.core.exceptions import InvalidFrameError, StorageError
 from src.core.schemas import Detection, FashionResult
+from src.detection.video_reader import VideoReader
 from src.fashion.attribute_extractor import AttributeExtractor
 from src.pipeline.benchmark import BenchmarkOptions, BenchmarkRunner
 from src.pipeline.dashboard import DashboardHandler, JobManager
@@ -76,6 +78,8 @@ def test_full_run_creates_playable_video_report_and_archive(tmp_path, input_vide
         input_video, output, RunOptions(), events.append, Event(), preview_store=previews
     )
     assert report["state"] == "completed" and report["frames"] == 25
+    assert report["termination_reason"] == "decoder_end"
+    assert report["source_frame_count_status"] == "matched"
     assert report["decoded_frames"] == report["detected_frames"] == report["tracked_frames"] == 25
     assert report["abandoned_frames"] == report["skipped_frames"] == 0
     assert report["people"] == 1 and len(report["results"]) == 1
@@ -152,6 +156,229 @@ def test_metadata_only_cli_retains_no_image_artifacts(tmp_path, input_video, mon
     with ZipFile(session / "results.zip") as archive:
         assert not any(name.endswith(tuple(image_suffixes)) for name in archive.namelist())
         assert "persons.json" in archive.namelist() and "categories.csv" in archive.namelist()
+
+
+@pytest.mark.parametrize("mode", ["sequential", "threaded"])
+def test_premature_decoder_end_preserves_failed_prefix(tmp_path, input_video, monkeypatch, mode):
+    read = VideoReader.read
+
+    def premature_end(reader):
+        return None if reader._index == 18 else read(reader)
+
+    monkeypatch.setattr(VideoReader, "read", premature_end)
+    profiler = RunProfiler()
+    root = tmp_path / "early-end"
+    report = VideoRunner(ModelPaths(input_video, input_video)).run(
+        input_video,
+        root,
+        RunOptions(device="cpu", execution_mode=mode, video_format="avi"),
+        lambda _: None,
+        Event(),
+        profiler=profiler,
+    )
+    assert report["state"] == "failed"
+    assert report["termination_reason"] == "decoder_ended_before_reported_count"
+    assert report["source_frame_count_status"] == "overreported_or_incomplete"
+    assert "metadata may be inaccurate" in report["error"]
+    assert report["frames"] == report["decoded_frames"] == 18
+    assert report["source_reported_frames"] == 25
+    assert report["abandoned_frames"] == report["skipped_frames"] == 0
+    assert report["encoding"]["verified_frames"] == 18
+    assert profiler.report()["failure_stage"] == "decode"
+    document = json.loads((root / "persons.json").read_text())
+    assert document["state"] == "failed" and document["processed_frames"] == 18
+    with ZipFile(root / "results.zip") as archive:
+        assert archive.testzip() is None
+        assert json.loads(archive.read("report.json"))["state"] == "failed"
+
+
+@pytest.mark.parametrize(
+    ("reported_count", "limit", "end", "state", "reason", "count_status"),
+    [
+        (25, 10, 18, "completed", "frame_limit", "not_verified"),
+        (25, 20, 18, "failed", "decoder_ended_before_reported_count", "overreported_or_incomplete"),
+        (
+            25,
+            None,
+            0,
+            "failed",
+            "decoder_ended_before_reported_count",
+            "overreported_or_incomplete",
+        ),
+        (0, None, 0, "failed", "no_decodable_frames", "unavailable"),
+        (0, None, 25, "completed", "decoder_end", "unavailable"),
+        (10, None, 25, "completed", "decoder_end", "underreported"),
+        (10, 15, 25, "completed", "frame_limit", "underreported"),
+    ],
+)
+def test_source_count_metadata_and_termination(
+    tmp_path, input_video, monkeypatch, reported_count, limit, end, state, reason, count_status
+):
+    capture = cv2.VideoCapture
+    read = VideoReader.read
+
+    class ReportedCountCapture:
+        def __init__(self, path):
+            self.capture = capture(path)
+
+        def get(self, property_id):
+            if property_id == cv2.CAP_PROP_FRAME_COUNT:
+                return reported_count
+            return self.capture.get(property_id)
+
+        def __getattr__(self, name):
+            return getattr(self.capture, name)
+
+    monkeypatch.setattr(cv2, "VideoCapture", ReportedCountCapture)
+    monkeypatch.setattr(
+        VideoReader, "read", lambda reader: None if reader._index == end else read(reader)
+    )
+    report = VideoRunner(ModelPaths(input_video, input_video)).run(
+        input_video,
+        tmp_path / "metadata",
+        RunOptions(device="cpu", max_frames=limit, export_video=False, save_preview=False),
+        lambda _: None,
+        Event(),
+    )
+    assert (report["state"], report["termination_reason"], report["source_frame_count_status"]) == (
+        state,
+        reason,
+        count_status,
+    )
+    assert report["frames"] == (min(end, limit) if limit is not None else end)
+    assert bool(report["error"]) == (state == "failed")
+    if count_status == "underreported" or (count_status == "unavailable" and state == "completed"):
+        assert report["source_metadata_warning"]
+
+
+def test_early_decoder_end_reaches_cli_and_dashboard_failure(
+    tmp_path, input_video, monkeypatch, capsys
+):
+    read = VideoReader.read
+    monkeypatch.setattr(
+        VideoReader, "read", lambda reader: None if reader._index == 18 else read(reader)
+    )
+    assert (
+        analyze_main(
+            [
+                str(input_video),
+                "--detector-weights",
+                str(input_video),
+                "--reid-weights",
+                str(input_video),
+                "--device",
+                "cpu",
+                "--metadata-only",
+                "--output",
+                str(tmp_path / "cli"),
+            ]
+        )
+        == 1
+    )
+    assert "decoder stopped after 18 frames" in capsys.readouterr().err
+    manager = JobManager(tmp_path / "dashboard", VideoRunner(ModelPaths(input_video, input_video)))
+    with serve_dashboard(manager) as server:
+        headers = credentials(server)
+        status, _, body = request(server, "POST", "/api/uploads", input_video.read_bytes(), headers)
+        assert status == 200
+        upload = json.loads(body)["upload_id"]
+        payload = json.dumps({"upload_id": upload, "device": "cpu", "preset": "performance"})
+        status, _, body = request(server, "POST", "/api/jobs", payload, headers)
+        assert status == 202
+        key = json.loads(body)["id"]
+        manager.thread.join(10)
+        status, _, body = request(server, "GET", f"/api/jobs/{key}", headers=headers)
+        assert status == 200
+        snapshot = json.loads(body)
+        assert snapshot["state"] == "failed" and snapshot["phase"] == "Analysis failed"
+        assert snapshot["termination_reason"] == "decoder_ended_before_reported_count"
+        assert snapshot["frames"] == 18 and snapshot["download"] == "results.zip"
+        assert "metadata may be inaccurate" in snapshot["error"]
+        status, _, body = request(server, "GET", f"/artifacts/{key}/report.json", headers=headers)
+        assert status == 200 and json.loads(body)["state"] == "failed"
+
+
+def test_benchmark_rejects_a_premature_end_in_measured_trial(tmp_path, input_video, monkeypatch):
+    read = VideoReader.read
+    monkeypatch.setattr(
+        VideoReader, "read", lambda reader: None if reader._index == 18 else read(reader)
+    )
+    report = BenchmarkRunner(
+        ModelPaths(input_video, input_video),
+        RunOptions(device="cpu", export_video=False),
+        BenchmarkOptions(repeats=1, warmup_frames=5),
+    ).run(input_video, tmp_path / "benchmark", Event(), lambda _: None)
+    assert report["state"] == "failed"
+    trial = report["trials"][0]
+    assert trial["warmup"]["termination_reason"] == "frame_limit"
+    measured = trial["measurement"]
+    assert measured["state"] == "failed" and measured["frames"] == 18
+    assert measured["termination_reason"] == "decoder_ended_before_reported_count"
+    assert measured["error"] and measured["profile"]["failure_stage"] == "decode"
+    assert not report["comparison"]["eligible"]
+    assert report["comparison"]["threaded_speedup_ratio"] is None
+
+
+def test_cli_cancellation_and_decoder_exception_exit_codes(
+    tmp_path, input_video, monkeypatch, capsys
+):
+    read = VideoReader.read
+
+    def interrupt(reader):
+        frame = read(reader)
+        if frame is not None and frame.frame_id == 5:
+            signal.raise_signal(signal.SIGINT)
+        return frame
+
+    arguments = [
+        str(input_video),
+        "--detector-weights",
+        str(input_video),
+        "--reid-weights",
+        str(input_video),
+        "--execution-mode",
+        "sequential",
+        "--device",
+        "cpu",
+        "--metadata-only",
+        "--output",
+        str(tmp_path / "cli"),
+    ]
+    monkeypatch.setattr(VideoReader, "read", interrupt)
+    assert analyze_main(arguments) == 130
+    assert "Termination: cancelled" in capsys.readouterr().out
+    (session,) = (tmp_path / "cli").iterdir()
+    report = json.loads((session / "report.json").read_text())
+    assert report["state"] == "cancelled" and report["frames"] == 5
+    assert report["abandoned_frames"] == 1
+
+    def broken_decode(reader):
+        raise InvalidFrameError("The decoder returned an invalid image")
+
+    monkeypatch.setattr(VideoReader, "read", broken_decode)
+    assert analyze_main(arguments) == 1
+    assert "decoder_failure" in capsys.readouterr().err
+
+
+def test_people_free_video_completes_with_empty_structured_results(
+    tmp_path, input_video, monkeypatch
+):
+    class EmptyDetector(SyntheticDetector):
+        def detect(self, frame):
+            return []
+
+    monkeypatch.setattr("src.detection.person_detector.PersonDetector", EmptyDetector)
+    output = tmp_path / "no-people"
+    report = VideoRunner(ModelPaths(input_video, input_video)).run(
+        input_video, output, RunOptions(device="cpu", export_video=False), lambda _: None, Event()
+    )
+    assert report["state"] == "completed" and report["frames"] == 25
+    assert report["people"] == report["confirmed"] == report["analyzed"] == 0
+    assert report["results"] == report["gallery"] == []
+    document = json.loads((output / "persons.json").read_text())
+    assert document["persons"] == [] and document["aggregates"] == report["aggregates"]
+    for name in ("persons.csv", "categories.csv", "aggregates.csv"):
+        assert len((output / name).read_text().splitlines()) == 1
 
 
 def test_two_people_keep_distinct_source_frames_crops_masks_and_colors(
@@ -555,6 +782,8 @@ def test_cancel_releases_writer_and_produces_partial_report(tmp_path, input_vide
         input_video, output, RunOptions(), emit, cancel, preview_store=previews, profiler=profiler
     )
     assert report["state"] == "cancelled" and report["frames"] == 5
+    assert report["termination_reason"] == "cancelled"
+    assert report["source_frame_count_status"] == "not_verified"
     assert report["decoded_frames"] >= report["detected_frames"] >= report["tracked_frames"] >= 5
     assert report["abandoned_frames"] == report["decoded_frames"] - 5
     assert report["skipped_frames"] == 0

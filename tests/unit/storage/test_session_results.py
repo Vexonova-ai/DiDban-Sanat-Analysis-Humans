@@ -152,3 +152,43 @@ def test_session_aggregates_use_analyzed_people_and_only_present_garments(tmp_pa
         rows = list(csv.DictReader(stream))
     assert {row["label"] for row in rows} == {"Shirt", "Face", "Hat"}
     assert all(row["source_frame"] == "0" and row["mask_path"] == "" for row in rows)
+
+
+def test_shoe_labels_and_below_threshold_regions_keep_distinct_presence(tmp_path):
+    session = SessionResults(tmp_path)
+    storage = DataStorage(
+        tmp_path, MaskStorage(tmp_path, "records", retain=False), session_id=session.session_id
+    )
+    crop = np.zeros((100, 100, 3), dtype=np.uint8)
+    crop[0] = (0, 0, 255)
+    crop[1, :99] = (255, 0, 0)
+    frame = FrameData(0, 0.0, crop)
+    track = TrackedPerson(0, 0.0, 1, 0, (0, 0, 100, 100), crop)
+    person = ConfirmedPerson(0, 0, 0.0, 1, track.bbox, crop)
+    session.observe(frame, [track])
+    session.confirm(person, frame, [track])
+    left = np.zeros(crop.shape[:2], dtype=bool)
+    right = left.copy()
+    left[0] = True
+    right[1, :99] = True
+    masks = {"Left-shoe": left, "Right-shoe": right}
+    attrs = AttributeExtractor(colors=True).extract(crop, masks)
+    result = storage.save_person(
+        FashionResult(0, 0, masks, attrs), person, 0, save_crop=False, save_overlay=False
+    )
+    session.analyze(result)
+    left_category, right_category = result["categories"]
+    assert left_category["coverage"] == 0.01 and left_category["present"]
+    assert right_category["coverage"] == 0.0099 and not right_category["present"]
+    assert left_category["color"] == "red" and right_category["color"] == "blue"
+    files = session.export("completed", 1)
+    doc = json.loads((tmp_path / files["persons_json"]).read_text())
+    categories = doc["aggregates"]["categories"]
+    assert categories["Left-shoe"]["prevalence"] == 1
+    assert categories["Right-shoe"]["prevalence"] == 0
+    assert categories["Right-shoe"]["predicted_people"] == 1
+    assert doc["aggregates"]["garment_color_counts"] == {"red": 1}
+    with (tmp_path / files["categories_csv"]).open(newline="", encoding="utf-8") as stream:
+        rows = {row["label"]: row for row in csv.DictReader(stream)}
+    assert rows["Left-shoe"]["present"] == "True"
+    assert rows["Right-shoe"]["present"] == "False"

@@ -24,6 +24,14 @@ FASHION_REVISION = "584abc1e1d260e23c0fc627c5217a09b2b461046"
 FASHION_MODEL = "mattmdjaga/segformer_b2_clothes"
 
 
+def failure_termination_reason(profiler: RunProfiler | None) -> str:
+    """Classify exceptions consistently for CLI, benchmark and dashboard callers."""
+    stage = profiler.failure_stage if profiler is not None else None
+    return {"source_probe": "source_probe_failed", "decode": "decoder_failure"}.get(
+        stage, "processing_failure"
+    )
+
+
 @dataclass(frozen=True)
 class ModelPaths:
     """Explicit local checkpoints; inference never downloads model weights."""
@@ -139,7 +147,9 @@ class VideoRunner:
                 raise ValueError("Cannot decode this video or determine its frame rate")
         finally:
             probe.release()
-        source_count = int(count) if math.isfinite(count) and count > 0 else None
+        source_count = (
+            int(count) if math.isfinite(count) and count >= 1 and count == int(count) else None
+        )
         total = source_count
         if total is not None and options.max_frames is not None:
             total = min(total, options.max_frames)
@@ -164,6 +174,7 @@ class VideoRunner:
             "input_fps": fps,
             "source_reported_frames": source_count,
             "source_limit_excluded_frames": excluded,
+            "source_frame_count_status": "unavailable" if source_count is None else "not_verified",
             "termination_reason": "cancelled",
             "output_playback_fps": None,
             "encoding": None,
@@ -342,7 +353,13 @@ class VideoRunner:
 
         def detect_frames() -> Iterator[DetectionPacket]:
             nonlocal decoded_frames, detected_frames
-            with VideoReader(video) as reader:
+            try:
+                reader = VideoReader(video)
+            except BaseException:
+                if profiler is not None:
+                    profiler.fail("decode")
+                raise
+            with reader:
                 while options.max_frames is None or decoded_frames < options.max_frames:
                     if cancel.is_set():
                         break
@@ -356,6 +373,8 @@ class VideoRunner:
                     if frame is None:
                         break
                     if frame.frame_id != decoded_frames:
+                        if profiler is not None:
+                            profiler.fail("decode")
                         raise PipelineError("Video frames must be contiguous and ordered")
                     if profiler is not None:
                         profiler.decoded(frame.frame_id, decode_started)
@@ -542,10 +561,6 @@ class VideoRunner:
                             frame, tracks, current_masks, confirmed_ids=confirmed_ids
                         )
                 publish_preview(frame.frame_id, rendered)
-            if frames == 0 and not cancel.is_set():
-                if profiler is not None:
-                    profiler.fail("decode")
-                raise ValueError("The video contains no decodable frames")
             if profiler is not None:
                 profiler.end_processing()
             elapsed = perf_counter() - started
@@ -579,14 +594,48 @@ class VideoRunner:
                 if callable(release_session):
                     release_session()
         latest = preview_store.snapshot() if preview_store is not None else None
-        if cancel.is_set():
+        state = "completed"
+        error = None
+        count_status = "unavailable" if source_count is None else "not_verified"
+        count_warning = None
+        cancelled = cancel.is_set()
+        if source_count is not None and decoded_frames > source_count:
+            count_status = "underreported"
+            count_warning = (
+                f"The decoder delivered {decoded_frames} frames, exceeding the reported "
+                f"source count of {source_count}. Source frame-count metadata is inaccurate."
+            )
+            total = options.max_frames if cancelled else decoded_frames
+            excluded = None
+        if cancelled:
             termination = "cancelled"
+            state = "cancelled"
         elif options.max_frames is not None and decoded_frames >= options.max_frames:
             termination = "frame_limit"
         elif source_count is not None and decoded_frames < source_count:
             termination = "decoder_ended_before_reported_count"
+            state = "failed"
+            count_status = "overreported_or_incomplete"
+            error = (
+                f"The decoder stopped after {decoded_frames} frames, before the reported "
+                f"source count of {source_count}. The video may be incomplete or its frame-count "
+                "metadata may be inaccurate. Any retained results cover only the processed prefix."
+            )
+        elif frames == 0:
+            termination = "no_decodable_frames"
+            state = "failed"
+            error = "The video contains no decodable frames."
         else:
             termination = "decoder_end"
+            if source_count == decoded_frames:
+                count_status = "matched"
+            elif source_count is None:
+                count_warning = (
+                    "Source frame count is unavailable. Decoder EOF cannot be verified "
+                    "against metadata."
+                )
+        if state == "failed" and profiler is not None:
+            profiler.fail("decode")
         display_fps = None
         if displayed_frames > 1 and last_display > first_display:
             display_fps = (displayed_frames - 1) / (last_display - first_display)
@@ -600,14 +649,18 @@ class VideoRunner:
             if callable(describe):
                 runtime[name] = describe()
         report = {
-            "state": "cancelled" if cancel.is_set() else "completed",
+            "state": state,
             "execution": (
                 "Three stages: detection, tracking, fashion/storage" if threaded else "Sequential"
             ),
             "queue_capacity": options.queue_size if threaded else 0,
             "stage_seconds": timings,
             "output_width_limit": options.output_width,
-            "phase": "Stopped" if cancel.is_set() else "Analysis complete",
+            "phase": {
+                "cancelled": "Stopped",
+                "completed": "Analysis complete",
+                "failed": "Analysis failed",
+            }[state],
             "frames": frames,
             "decoded_frames": decoded_frames,
             "detected_frames": detected_frames,
@@ -616,7 +669,10 @@ class VideoRunner:
             "skipped_frames": 0,
             "source_reported_frames": source_count,
             "source_limit_excluded_frames": excluded,
+            "source_frame_count_status": count_status,
+            "source_metadata_warning": count_warning,
             "termination_reason": termination,
+            "error": error,
             "total": total,
             "people": len(seen),
             "tracked_observations": tracked_observations,
@@ -654,7 +710,10 @@ class VideoRunner:
                 "model_warmup_seconds": warmup_seconds,
                 "models": runtime,
             },
-            "limitations": "Anonymous IDs and heuristic colors; accuracy needs labeled video.",
+            "limitations": (
+                "Anonymous session IDs may include reflections and fragmented tracks. "
+                "Garment colors are heuristic; accuracy needs labeled video."
+            ),
             "options": asdict(options),
             **settings_status,
         }

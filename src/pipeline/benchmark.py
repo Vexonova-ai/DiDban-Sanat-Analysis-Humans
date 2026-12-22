@@ -15,11 +15,14 @@ from time import perf_counter
 from src.pipeline.configuration import RunOptions, resolve_device
 from src.pipeline.profiling import RunProfiler, distribution
 from src.pipeline.resources import ResourceSampler
-from src.pipeline.video_runner import ModelPaths, VideoRunner
+from src.pipeline.video_runner import ModelPaths, VideoRunner, failure_termination_reason
 
 REPORT_FIELDS = (
     "state",
     "termination_reason",
+    "error",
+    "source_frame_count_status",
+    "source_metadata_warning",
     "frames",
     "decoded_frames",
     "detected_frames",
@@ -239,7 +242,11 @@ class BenchmarkRunner:
             summary["dropped_frames"] = result["abandoned_frames"]
             summary["export_video"] = options.export_video
         except Exception as error:
-            summary = {"state": "failed", "error": f"{type(error).__name__}: {error}"}
+            summary = {
+                "state": "failed",
+                "termination_reason": failure_termination_reason(profiler),
+                "error": f"{type(error).__name__}: {error}",
+            }
         summary["profile"] = profiler.report()
         return summary
 

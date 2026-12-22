@@ -114,8 +114,8 @@ final sampled preview JPEG.
 The writer selects a format-compatible backend, verifies the completed file and records
 the selected encoder, submission time, finalization time, playback verification and
 fallback diagnostics. A cancelled run finalizes its completed frame prefix. If the
-encoder fails mid-run or the decoded frame count is incorrect, the incomplete video
-is discarded and the run reports failure. See [encoder selection and measurements](PERFORMANCE_OPTIMIZATION.md).
+encoder fails mid-run or the output video fails frame-count verification, the incomplete
+video is discarded and the run reports failure. See [encoder selection and measurements](PERFORMANCE_OPTIMIZATION.md).
 Without export, the report's `video` field is null and no annotated video file is created.
 Use `--metadata-only` to disable retained images and video, or individual flags above
 to select image retention. CLI `--export` / `--no-export` controls video export independently
@@ -124,6 +124,17 @@ of dashboard YAML settings; `--metadata-only` overrides all image/video flags. S
 private and outside Git. On cancellation after processing starts, partial results and
 an optional partial video are finalized. Exit codes are 0 for completion, 130 for
 cooperative cancellation, 2 for invalid arguments/configuration, and 1 for runtime failure.
+
+When decoding stops before the positive source frame count and before the requested
+frame limit, the session fails with `decoder_ended_before_reported_count`. Any verified
+video and structured results cover the processed prefix. The CLI exits with code 1.
+Reaching the configured frame limit exits with code 0. OpenCV reports EOF and some
+decoding errors using the same return value, and container counts can be inaccurate.
+The report's `source_frame_count_status` identifies matched, unavailable, underreported,
+unverified, or potentially overreported/incomplete metadata. EOF with unavailable
+metadata produces a warning if at least one frame was decoded. A source-open failure,
+raised decoder failure, or other processing exception exits with code 1 and an explicit
+reason. An input with no decodable frames also fails.
 
 The existing sequential diagnostic command remains available and delegates to the same
 runner, preserving its 300-frame, original-resolution AVI export defaults, required

@@ -198,6 +198,7 @@ def test_worker_failure_is_reported_and_next_run_can_start(tmp_path):
         manager.thread.join(5)
         state = manager.snapshot(key)
         assert state["state"] == "failed" and "decode" in state["error"]
+        assert state["termination_reason"] == "processing_failure"
         state["results"].append("cannot mutate the manager")
         assert not manager.snapshot(key)["results"]
         if len(keys) == 1:

@@ -105,3 +105,18 @@ def test_video_roundtrip(tmp_path: Path) -> None:
     reader.close()
     with pytest.raises(InvalidFrameError):
         VideoReader(tmp_path / "missing.mp4")
+
+
+def test_decoder_success_flag_with_empty_image_is_an_error(tmp_path, monkeypatch):
+    path = tmp_path / "source.avi"
+    path.touch()
+    capture = Mock()
+    capture.isOpened.return_value = True
+    capture.get.return_value = 30.0
+    capture.read.return_value = (True, np.empty((0, 0, 3), dtype=np.uint8))
+    monkeypatch.setattr(cv2, "VideoCapture", lambda _: capture)
+    with VideoReader(path) as reader:
+        with pytest.raises(InvalidFrameError, match="nonempty"):
+            reader.read()
+        assert reader.read() is None
+    capture.release.assert_called_once()

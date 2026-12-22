@@ -1380,3 +1380,84 @@ preserves historical source observations independently.
 Phase 3 is complete. The local phase commit uses the subject
 `feat(dashboard): add processing presets and visualization controls`
 and follows `a81f0a6`. Await authorization before any further phase.
+
+## Performance optimization Phase 4 - Correctness and model-output validation
+
+Completed the authorized Phase 4 checkpoint from `83bc6b3`. The detailed
+evidence, termination contract, and model-output audit are recorded in
+[PERFORMANCE_OPTIMIZATION.md](PERFORMANCE_OPTIMIZATION.md#phase-4---correctness-robustness-and-model-output-validation).
+
+### Completed work
+
+- Corrected premature decoder EOF handling in `src/pipeline/video_runner.py`.
+  The state is now failed when the decoder stops before the reported count
+  and requested limit. The processed prefix can be finalized with verified
+  video and failed session metadata. Reason codes and source frame-count
+  status distinguish cancellation, frame limits, normal EOF, inconsistent
+  metadata, empty input and raised failures.
+- Updated `scripts/analyze_video.py`, `src/pipeline/benchmark.py`,
+  `src/pipeline/dashboard.py` and `src/pipeline/dashboard.html` to propagate
+  the terminal reason and error, return the appropriate CLI status, exclude
+  failed benchmark trials and display the partial-result state. Documented
+  the behavior in the CLI, benchmark and dashboard guides.
+- Validated actual tracking on two local representative clips, inspecting
+  detector boxes, per-frame associations, confirmation events and occlusion.
+  The six confirmed IDs in `video2.mp4` represent three visible people and
+  their reflections. `video3.mp4` contains two visible people whose tracks
+  fragmented after a foreground obstruction into four confirmed IDs. The
+  best ReID similarities for the returning tracks were below the configured
+  threshold, and the strongest candidate for one was the other person's old
+  identity. No tracker thresholds or identity rules were changed. All ten
+  confirmed IDs in the two trace runs met the 15 distinct valid-observation
+  requirement.
+- Validated actual SegFormer RGB preprocessing, checkpoint mapping, independent
+  postprocessing, lossless masks, masked clothing colors, coverage, provenance
+  and identity-level aggregates. The shoe statistic is expected threshold
+  behavior. Each of six selected crops contained both shoe classes, five left
+  masks reached 1% crop coverage and all right masks were below 1% (0.340–0.996%).
+  The left/right presence flags measured 83.33% and 0%. Gallery segmentation
+  details now explicitly label below-threshold regions and display more precise
+  coverage. Reflection and fragmentation limitations are visible in the guide.
+- Kept one-time fashion analysis as the default. Periodic fashion refresh is
+  deferred because it needs revision-aware provenance/aggregation/retention
+  contracts and additional inference qualification. Existing source-aligned
+  mask rendering and model reuse behavior remain in effect.
+
+### Validation and measured results
+
+| Validation | Actual result |
+| --- | --- |
+| Real truncated MJPEG input, CLI full run | 14 of 25 reported frames, failed report, CLI exit 1, verified 14-frame AVI at 30 FPS, valid archive. |
+| Same input, 10-frame limit; unreadable source; missing model asset | Exit 0; exit 1; exit 2, respectively. |
+| Real loopback HTTP and isolated Chrome | Correct error/partial results state and successful restart. The completed 50-frame run reproduced the shoe statistics and showed below-threshold labels. |
+| Three full `video2.mp4` CUDA sessions | 401 decoded and processed frames per session, zero skipped/abandoned, 1,827 resolved observations, six confirmed/analyzed IDs. Exact tracking/confirmation/attribute signatures across independent session IDs. Warmed metadata-only repeats measured 22.30 and 45.76 processing FPS. |
+| Full `video3.mp4` CUDA trace and decision repeat | 496 decoded/processed frames in both, 932 resolved observations and four confirmed/analyzed IDs. Trace measured 21.63 processing FPS, decision repeat 17.06 FPS. |
+| Retained fashion provenance | Six `video2.mp4` source crops and 53 PNG masks, four `video3.mp4` source crops and 43 PNG masks matched exactly. Independent color-vote check passed for 29 garment regions. JSON/CSV/JSONL and aggregate consistency verified. |
+| Blank input and cancellation/restart | 25-frame blank CUDA video completed with zero people. Cooperative cancellation processed 20 of 28 decoded frames with eight abandoned, followed by a successful 50-frame independent session. Five-frame CPU blank test reported all models on CPU FP32. |
+| Short repeated-session memory checks | GPU allocation 193.42 MiB and reservation 736 MiB throughout the three full `video2.mp4` sessions at their post-run sampling points. RSS 1,531.68, 1,514.20 and 1,514.68 MiB. |
+| Initial focused suite | 92 passed in 27.63 s. |
+| Full inference suite including opt-in pretrained and optional encoder tests | 612 passed in 121.17 s. |
+| Full lightweight suite | 562 passed, 8 expected skips in 35.79 s. |
+| Core coverage, Ruff lint/format, dashboard JavaScript syntax, Git diff checks | Passed; 100% measured core coverage in both environments. |
+
+The first local diagnostic stopped because its foreground-mask assertion
+incorrectly required complete crop coverage. Foreground-only masks can omit
+background, so the diagnostic was corrected and the trace repeated successfully.
+The recorded FPS values come from different instrumentation, retention and
+startup conditions, and are not an isolated performance comparison. No working
+dependencies, model weights, or shared schema signatures were replaced.
+
+### Remaining limitations and next phase
+
+Session IDs can overcount physical people because of reflections or identity
+fragmentation. The footage is not labeled for quantitative detection, identity
+or segmentation accuracy. Robust reflection rejection, severe occlusion recovery,
+calibrated thresholds, long-duration resource behavior and periodic refresh
+qualification remain open. OpenCV cannot prove perfect source integrity from
+EOF alone when container metadata is unavailable or inaccurate. Local diagnostic
+artifacts are retained under ignored `outputs/phase4-validation/` and excluded
+from Git.
+
+Phase 4 is complete. The local Conventional Commit uses the subject
+`fix(pipeline): handle premature decoder termination and validate outputs`.
+Await authorization for any subsequent phase.

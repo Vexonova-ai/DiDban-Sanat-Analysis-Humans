@@ -17,7 +17,12 @@ from uuid import uuid4
 from src.pipeline.preview import PreviewFrame, PreviewStore
 from src.pipeline.profiling import RunProfiler
 from src.pipeline.resources import ResourceSampler
-from src.pipeline.video_runner import ModelPaths, RunOptions, VideoRunner
+from src.pipeline.video_runner import (
+    ModelPaths,
+    RunOptions,
+    VideoRunner,
+    failure_termination_reason,
+)
 
 MAX_UPLOAD = 512 * 1024 * 1024
 STATIC = Path(__file__).with_name("dashboard.html")
@@ -212,6 +217,7 @@ class JobManager:
                 if cancel.is_set() and self.jobs[key]["state"] == "running":
                     self.jobs[key]["phase"] = "Stopping after current inference"
 
+        profiler = None
         try:
             if isinstance(self.runner, VideoRunner):
                 profiler = RunProfiler()
@@ -238,6 +244,7 @@ class JobManager:
             result = {
                 "state": "failed",
                 "phase": "Analysis failed",
+                "termination_reason": failure_termination_reason(profiler),
                 "error": str(error) or type(error).__name__,
             }
         if not options.retain_uploads:
