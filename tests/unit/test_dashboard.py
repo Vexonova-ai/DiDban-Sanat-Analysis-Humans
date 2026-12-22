@@ -235,6 +235,45 @@ def test_pipeline_defaults_are_preserved_by_dashboard_run_settings(tmp_path):
         assert manager.snapshot(json.loads(body)["id"])["state"] == "completed"
 
 
+@pytest.mark.parametrize(
+    ("preset", "expected"),
+    [
+        ("performance", {"export_video": False, "preview_fps": 0, "save_crops": False}),
+        ("visual", {"export_video": False, "preview_fps": 4, "save_crops": True}),
+        ("full_export", {"export_video": True, "video_format": "avi", "save_crops": True}),
+    ],
+)
+def test_presets_apply_backend_options_and_overrides(tmp_path, preset, expected):
+    class Runner:
+        def run(self, video, root, options, emit, cancel, *, preview_store=None):
+            assert options.queue_size == 2 and options.confirmation_frames == 4
+            assert options.retain_uploads is False
+            assert options.draw_boxes is False and options.mask_opacity == 0.7
+            for field, value in expected.items():
+                assert getattr(options, field) == value
+            return {"state": "completed"}
+
+    manager = JobManager(tmp_path, Runner(), RunOptions(queue_size=2, confirmation_frames=4))
+    upload = manager.register(Path("synthetic.video"))
+    with serve_dashboard(manager) as server:
+        headers = credentials(server)
+        code, _, body = request(server, "GET", "/api/health", headers=headers)
+        assert code == 200 and preset in json.loads(body)["presets"]
+        payload = {
+            "upload_id": upload,
+            "preset": preset,
+            "video_format": "avi",
+            "draw_boxes": False,
+            "mask_opacity": 0.7,
+        }
+        code, _, body = request(server, "POST", "/api/jobs", json.dumps(payload), headers)
+        assert code == 202
+        manager.thread.join(5)
+        assert manager.snapshot(json.loads(body)["id"])["state"] == "completed"
+        payload["preset"] = "invalid"
+        assert request(server, "POST", "/api/jobs", json.dumps(payload), headers)[0] == 400
+
+
 def test_configured_optional_models_do_not_block_readiness(tmp_path, monkeypatch):
     detector = tmp_path / "detector.pt"
     detector.touch()

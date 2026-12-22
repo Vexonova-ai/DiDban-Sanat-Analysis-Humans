@@ -137,8 +137,8 @@ uv run --no-sync python -m scripts.dashboard
 On Windows, `.\start_dashboard.cmd` launches the same application. Open **http://127.0.0.1:8765** in your browser. The service binds to loopback and accepts one processing job at a time.
 
 1. Check model readiness, select or drop a video (maximum 512 MiB), and choose Auto, CPU or CUDA.
-2. Set the frame limit (default 300), output width, video export and image/upload retention preferences.
-3. Select **Run analysis**. Inspect the live annotated preview, throughput, latency, queue depth, host resources and anonymous person counts. Switch between original and analysis views.
+2. Select **Performance Mode**, **Visual Analysis Mode** or **Full Export Mode**. Customize the frame limit (default 300), output width, preview, overlays, encoder and image/upload retention preferences.
+3. Select **Run analysis**. Inspect active tracks, confirmed and analyzed identities, throughput, latency, queue depth and host resources. Switch between original and analysis views. Performance Mode disables visual outputs by default.
 4. Review confirmed-person cards and clothing statistics, then download the ZIP, annotated video or structured files. Use **Cancel analysis** when needed; active native inference must finish before shutdown.
 
 ```powershell

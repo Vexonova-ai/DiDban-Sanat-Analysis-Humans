@@ -33,7 +33,57 @@ RUN_FIELDS = (
     "retain_uploads",
     "preview_max_side",
     "preview_fps",
+    "video_format",
+    "video_encoder",
+    "draw_boxes",
+    "draw_masks",
+    "mask_opacity",
 )
+
+# Presets change only presentation and retention. Inference settings remain configured.
+PROCESSING_PRESETS = {
+    "performance": {
+        "export_video": False,
+        "save_masks": False,
+        "save_crops": False,
+        "save_overlays": False,
+        "save_preview": False,
+        "retain_uploads": False,
+        "preview_max_side": 640,
+        "preview_fps": 0,
+        "draw_boxes": True,
+        "draw_masks": True,
+        "mask_opacity": 0.55,
+    },
+    "visual": {
+        "export_video": False,
+        "save_masks": False,
+        "save_crops": True,
+        "save_overlays": True,
+        "save_preview": True,
+        "retain_uploads": False,
+        "preview_max_side": 960,
+        "preview_fps": 4,
+        "draw_boxes": True,
+        "draw_masks": True,
+        "mask_opacity": 0.55,
+    },
+    "full_export": {
+        "export_video": True,
+        "save_masks": True,
+        "save_crops": True,
+        "save_overlays": True,
+        "save_preview": True,
+        "retain_uploads": False,
+        "preview_max_side": 960,
+        "preview_fps": 2,
+        "video_format": "mp4",
+        "video_encoder": "auto",
+        "draw_boxes": True,
+        "draw_masks": True,
+        "mask_opacity": 0.55,
+    },
+}
 
 
 def model_status(models: ModelPaths, options: RunOptions | None = None) -> list[dict]:
@@ -120,6 +170,9 @@ class JobManager:
                 "frames": 0,
                 "people": 0,
                 "confirmed": 0,
+                "active_tracks": 0,
+                "pending_tracks": 0,
+                "analyzed": 0,
                 "results": [],
                 "gallery": [],
                 "elapsed": 0,
@@ -381,6 +434,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         "max_upload_mb": MAX_UPLOAD // 1024**2,
                         "device": defaults.device,
                         "defaults": {field: getattr(defaults, field) for field in RUN_FIELDS},
+                        "presets": PROCESSING_PRESETS,
                         "confirmation_frames": defaults.confirmation_frames,
                     }
                 )
@@ -532,9 +586,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 defaults = self.server.manager.defaults
                 if data.get("max_frames", defaults.max_frames) is None:
                     raise ValueError("Frame limit must be between 1 and 20,000")
-                options = replace(
-                    defaults, **{field: data[field] for field in RUN_FIELDS if field in data}
-                )
+                preset = data.get("preset", "custom")
+                if not isinstance(preset, str) or (
+                    preset != "custom" and preset not in PROCESSING_PRESETS
+                ):
+                    raise ValueError("Unknown processing preset")
+                overrides = PROCESSING_PRESETS.get(preset, {}) | {
+                    field: data[field] for field in RUN_FIELDS if field in data
+                }
+                options = replace(defaults, **overrides)
                 preview_requested = data.get("preview", False)
                 if type(preview_requested) is not bool:
                     raise ValueError("Preview interest must be Boolean")

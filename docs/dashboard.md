@@ -20,14 +20,89 @@ Use `--port 8766` if the default port is occupied; open the newly printed URL.
    optional stages are marked OFF.
 2. Choose or drop a video, up to 512 MB. MP4 is recommended for the original browser
    preview; AVI/MOV/MKV support depends on installed browser and decoder codecs.
-3. Start with 300 frames and Auto compute. Auto selects CUDA when available.
+3. Select a processing preset and start with 300 frames and Auto compute.
+   Auto selects CUDA when available.
 4. Select Run analysis. Inspect live progress, anonymous session IDs and confirmations.
 5. Compare Original and Analysis. The latest annotated preview is available during
    processing, and retained WebM or compatible H.264 MP4 output supports playback when processing completes.
    Review anonymous confirmation cards, garment prevalence and dominant color counts.
-6. Open Export and image retention to control whether video, crops, overlays, masks,
+6. Open Preview, export and image retention to control whether video, crops, overlays, masks,
    final preview and source upload are retained. The session export panel provides
    individual JSON/CSV files, the annotated video when enabled, and the complete ZIP.
+
+## Processing presets
+
+The browser starts in Performance Mode. The server exposes the preset settings
+through its health response and applies the selected preset before individual run
+overrides. Changing individual controls selects Custom settings. Device, frame
+limit and output width remain independently configurable.
+
+| Setting | Performance Mode | Visual Analysis Mode | Full Export Mode |
+| --- | --- | --- | --- |
+| Annotated video | Off | Off | MP4, automatic encoder selection |
+| Live preview | Off, optional 640 px preview | 960 px, up to 4 FPS | 960 px, up to 2 FPS |
+| Source crops / segmentation overlays | Off | On | On |
+| Garment masks | Off | Off | On |
+| Final preview | Off | On | On |
+| Uploaded video retention | Off | Off | Off |
+| Structured metadata | Available | Available | Available |
+
+Performance Mode avoids visual work unless the user enables an output.
+Visual Analysis Mode provides annotated previews and selected-crop gallery
+images for authorized local demonstrations. Full Export Mode adds synchronous
+video submission, file verification and optional retained images, which can
+increase processing time and disk usage. Choose WebM, AVI or MP4 and the
+automatic, software, OpenCV or explicit NVENC encoder as appropriate.
+Explicit NVENC requires MP4 and a compatible standalone FFmpeg executable.
+Configure its path using `storage.ffmpeg_path`; auto selection probes runtime
+availability. The configured FP32 inference behavior and model settings
+are shared across presets.
+
+The individual retention switches apply independently. Structured metadata
+is always committed, and the JSON/CSV reports and ZIP can be downloaded
+as needed. Preview frequency and size affect JPEG work independently of
+the video output width. A zero preview rate disables live preview.
+
+## Reading the visualization and metrics
+
+Teal boxes and C identify confirmed anonymous session IDs. Amber boxes and
+P identify pending IDs. Labels display both the anonymous ID (ID) and tracker ID (T).
+The box and current-frame mask switches affect annotated video and preview
+rendering. Mask opacity controls both frame overlays and retained
+segmentation crop images. Retaining those crop images is independent of
+the frame overlay switches. The class colors are stable across frames,
+gallery overlays and the segmentation class legend. Garment color swatches
+represent the estimated dominant clothing color, independently of class
+overlay colors.
+
+Current-frame masks appear only when the selected garment observation
+matches that frame and tracked crop. Historical selected crops remain in
+the gallery with their source frame, timestamp and confirmation frame.
+Cards retained without images display metadata and garment badges.
+On completion with visual retention disabled, the Analysis view provides
+session counts and a direct results download.
+
+- Active tracks and pending IDs describe resolved tracks in the latest
+  processed frame, or the last processed frame after completion. Confirmed
+  IDs are cumulative within one session, and analyzed identities count
+  completed clothing results.
+- Source FPS and output playback FPS describe media rates. Processing FPS
+  counts completed analysis frames over processing wall time.
+- Preview display FPS measures unique loaded JPEG updates in the visible
+  browser analysis view over their observed time span. It is unavailable
+  until at least two previews load. It is independent of video playback.
+- Encoder submission FPS is the reciprocal of measured mean submission
+  time. It describes the writer service rate, including possible pipe
+  backpressure, and can exceed analysis FPS or actual internal codec
+  throughput. The terminal report identifies the selected encoder and
+  verified video playback FPS.
+- Frame latency includes pipeline queue waits. Processing time excludes
+  setup and final artifact verification. Total runner wall time includes
+  setup, processing and finalization, with model warm-up reported separately
+  in the terminal runtime profile.
+
+The existing status polling and resource sample intervals are retained.
+The UI requires no additional metrics requests.
 
 Stopping is cooperative: the current model operation finishes before processing
 stops. A cancelled run provides partial video and records when any frames completed.

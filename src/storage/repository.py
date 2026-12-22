@@ -40,6 +40,7 @@ class DataStorage:
         *,
         save_crop: bool,
         save_overlay: bool,
+        mask_opacity: float = 0.4,
     ) -> dict:
         """Save one validated source observation and return its metadata and artifact paths."""
         import cv2
@@ -118,7 +119,7 @@ class DataStorage:
             images[source_name] = image
         if save_overlay:
             overlay = image.copy()
-            paint_masks(overlay, result.masks)
+            paint_masks(overlay, result.masks, mask_opacity)
             images[overlay_name] = overlay
         encoded = {}
         for name, pixels in images.items():

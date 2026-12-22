@@ -1285,3 +1285,98 @@ instruction.
 The local phase commit uses the subject
 `perf(pipeline): optimize dashboard preview and inference runtime` and follows
 `83955c4`.
+
+## Additional checkpoint - Phase 3 dashboard usability and visualization
+
+### Completed work
+
+- Added Performance Mode, Visual Analysis Mode and Full Export Mode with
+  server-defined defaults shared by the health response and job creation.
+  Performance Mode starts with no video export, retained images or live
+  preview. Visual Analysis Mode provides a 960-pixel preview capped at 4 FPS
+  and optional retained gallery images. Full Export Mode defaults to H.264
+  MP4 with automatic encoder selection and optional retained artifacts.
+  The operator can customize each setting. Upload retention defaults to off
+  in the three presets. Structured metadata remains available in all modes.
+- Exposed the existing device, output width, frame limit, preview size/rate,
+  video format, encoder and retention options. Added validated box/mask
+  overlay switches and mask opacity. FP32 remains the qualified precision.
+- Improved track boxes, high-contrast labels and color-coded C/P confirmation
+  status. Compact labels use bounded collision-aware placement for adjacent
+  tracks. Added a consistent palette for the pinned segmentation classes and
+  shared it with gallery legends. The renderer still validates exact source
+  frame and crop alignment before painting masks.
+- Distinguished resolved active tracks and pending IDs on the latest
+  processed frame, cumulative confirmed anonymous IDs and analyzed identities.
+  Displayed measured browser JPEG update rate and encoder submission service
+  rate separately from processing, source and playback FPS. Exposed total
+  runner wall time alongside processing time and retained the existing
+  resource and bounded-pipeline telemetry.
+- Improved gallery badges, dominant clothing-color swatches, class legends
+  and selected source-frame/confirmation provenance. Completed metadata-only
+  sessions show a clear summary and direct results-download action.
+- Retained the existing dark dashboard styling, shared pipeline, preview
+  interest lease, bounded queues, model lifecycle and polling mechanism.
+  Preview/encoding work continues to run only when requested. No model or
+  analysis-semantic changes were made.
+
+### Validation and technical decisions
+
+The actual loopback dashboard was exercised in an isolated headless Chrome
+profile using the authorized clip, local CUDA weights and the existing
+portable FFmpeg executable. The first browser pass identified overlapping
+labels in a crowded scene and mobile horizontal overflow. Compact labels,
+bounded alternate placement and responsive media/grid sizing resolved
+these defects. The complete browser retest passed the three presets,
+including an individual mask-opacity override, gallery image loading,
+metadata-only completion and browser MP4 playback readiness. At a 390 px
+viewport, the document width was 375 px with no overflowing elements.
+
+| Browser workflow | Actual result |
+| --- | --- |
+| Performance Mode, 50 frames | Six confirmed/analyzed IDs. Zero render, JPEG and video encode calls. Metadata-only archive contained two JSON and three CSV files, with no JPEG, PNG or MP4 members. Completed state offered results download. |
+| Visual Analysis Mode, 100 frames | Six confirmed/analyzed IDs. 14 published JPEGs with a 4 FPS cap and 0.7 customized mask opacity. Archive included 13 JPEG images, two JSON and three CSV files. Video and mask-file export disabled. |
+| Full Export Mode, 50 frames | Six confirmed/analyzed IDs. Auto selected FFmpeg H.264 NVENC. All 50 output frames independently decoded at 30 FPS, and browser playback metadata loaded successfully. Archive contained 13 JPEGs, 53 PNG masks, one MP4, two JSON and three CSV files. |
+
+All three runs completed with zero skipped or abandoned analysis frames,
+valid ZIP CRCs and discarded server upload copies. These are functional
+checks with different frame limits and startup states. They do not establish
+comparative performance improvements.
+
+| Validation | Actual result |
+| --- | --- |
+| Focused storage, configuration, dashboard and runner integration suite | 109 passed in 49.65 s. |
+| Full inference pytest suite with optional FFmpeg/NVENC tests | 593 passed, 4 skipped in 41.88 s. |
+| Full lightweight pytest suite | 547 passed, 8 skipped in 39.59 s. Both environments passed 100% measured core coverage. |
+| Ruff lint/format (both environments), dashboard JavaScript syntax and Git diff checks | Passed. |
+
+Tests cover backend preset application and overrides, validation of visual
+switches/opacity, mask alignment even when rendering is disabled, stable
+class colors, status labels and actual active/pending/analyzed counts.
+Existing regression coverage for preview leases, slow readers, cancellation,
+ordered processing and encoder integrity remains passing.
+
+Browser display FPS measures unique loaded JPEG updates observed by the
+visible analysis view. Encoder submission FPS measures the reciprocal of
+observed writer submission service time, including possible pipe backpressure.
+Playback FPS remains separate. These metrics have explicit availability
+conditions and use the existing status/telemetry requests.
+
+The workflow and configuration are documented in [dashboard.md](dashboard.md).
+Browser screenshots, local test artifacts and diagnostic reports remain
+under ignored `outputs/usability-phase3/`. No private images, results,
+weights or personal executable paths are included in the repository.
+
+### Remaining limitations and next phase
+
+The browser check confirms local Chrome playback readiness and responsive
+desktop/narrow layouts. Broader browser/device qualification and labeled
+model accuracy evaluation remain open. Preview publication rate is a cap,
+and loaded presentation rates vary with processing workload and client
+consumption. Current-frame garment masks are displayed only when the
+selected confirmed observation matches the rendered frame. The gallery
+preserves historical source observations independently.
+
+Phase 3 is complete. The local phase commit uses the subject
+`feat(dashboard): add processing presets and visualization controls`
+and follows `a81f0a6`. Await authorization before any further phase.

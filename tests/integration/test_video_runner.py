@@ -79,6 +79,9 @@ def test_full_run_creates_playable_video_report_and_archive(tmp_path, input_vide
     assert report["decoded_frames"] == report["detected_frames"] == report["tracked_frames"] == 25
     assert report["abandoned_frames"] == report["skipped_frames"] == 0
     assert report["people"] == 1 and len(report["results"]) == 1
+    assert report["active_tracks"] == report["confirmed"] == report["analyzed"] == 1
+    assert report["pending_tracks"] == 0
+    assert any(event.get("pending_tracks", 0) > 0 for event in events)
     assert report["encoding"]["verified_frames"] == report["frames"]
     assert report["encoding"]["submitted_frames"] == report["frames"]
     source_frame = report["results"][0]["frame_id"]

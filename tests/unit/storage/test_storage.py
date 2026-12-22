@@ -9,10 +9,33 @@ import pytest
 
 from src.core.exceptions import InvalidFrameError, StorageError
 from src.core.schemas import FashionResult, FrameData, TrackedPerson
+from src.fashion.categories import mask_color
 from src.storage.evaluator import Evaluator
 from src.storage.mask_storage import MaskStorage
 from src.storage.renderer import VideoRenderer
 from src.storage.repository import DataStorage
+
+
+def test_overlay_switches_opacity_and_source_alignment():
+    image = np.full((100, 160, 3), 30, dtype=np.uint8)
+    frame = FrameData(4, 0.4, image)
+    track = TrackedPerson(4, 0.4, 7, 1, (20, 20, 60, 60), image[20:60, 20:60].copy())
+    mask = np.ones((40, 40), dtype=bool)
+    result = FashionResult(1, 4, {"Shirt": mask}, {})
+    disabled = VideoRenderer(draw_boxes=False, draw_masks=False).render(frame, [track], [result])
+    np.testing.assert_array_equal(disabled, image)
+    assert not np.shares_memory(disabled, image)
+    blended = VideoRenderer(draw_boxes=False, mask_opacity=1).render(frame, [track], [result])
+    assert tuple(blended[30, 30]) == mask_color("Shirt")
+    assert mask_color("Upper-clothes") == mask_color("upper_clothes")
+    assert mask_color("Upper-clothes") != mask_color("Pants")
+    assert tuple(blended[0, 0]) == (30, 30, 30)
+    transparent = VideoRenderer(draw_boxes=False, mask_opacity=0).render(frame, [track], [result])
+    np.testing.assert_array_equal(transparent, image)
+    with pytest.raises(InvalidFrameError):
+        VideoRenderer(draw_boxes=False, draw_masks=False).render(
+            frame, [track], [FashionResult(1, 3, {"Shirt": mask}, {})]
+        )
 
 
 def test_storage_roundtrip_and_sessions(tmp_path: Path) -> None:
@@ -63,7 +86,9 @@ def test_render_and_metrics(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(cv2, "putText", capture_label)
     rendered = VideoRenderer().render(frame, [track], [result])
     assert rendered.shape == image.shape and rendered.any() and not image.any()
-    assert labels == ["Person 1 | Track 7"]
+    assert labels == ["P ID 1 | T 7"]
+    VideoRenderer().render(frame, [track], [result], confirmed_ids={1})
+    assert labels[-1] == "C ID 1 | T 7"
     with pytest.raises(InvalidFrameError):
         VideoRenderer().render(FrameData(1, 0.1, image), [track], [result])
     # Boundary integration: render, store, then evaluate the same synthetic source.

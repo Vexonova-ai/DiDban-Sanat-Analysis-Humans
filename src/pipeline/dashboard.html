@@ -34,7 +34,7 @@ main { max-width:1600px; margin:auto; padding:24px clamp(14px,3vw,40px) 36px; }
 .heading p { color:var(--muted); margin-top:5px; }
 .metrics { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px; margin-bottom:18px; }
 .metric,.panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; min-width:0; }
-.metric { padding:15px 16px; display:grid; gap:4px; } .metric label { color:var(--muted); font-size:12px; }
+.metric:last-child { grid-column:span 2; } .metric { padding:15px 16px; display:grid; gap:4px; } .metric label { color:var(--muted); font-size:12px; }
 .layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(270px,335px); gap:16px; align-items:start; }
 .column { display:grid; gap:16px; min-width:0; }
 .panel-heading { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:15px 17px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
@@ -47,7 +47,7 @@ button:hover:not(:disabled),.button:hover { border-color:#668097; background:#20
 .tabs { display:flex; gap:4px; background:var(--bg); padding:3px; border-radius:7px; }
 .tabs button { border:0; background:transparent; color:var(--muted); min-height:30px; padding:5px 10px; font-size:12px; }
 .tabs button[aria-pressed=true] { color:var(--text); background:var(--surface); }
-.media { position:relative; min-height:220px; max-height:min(53vh,540px); aspect-ratio:16/9; background:#060b12; display:grid; place-items:center; overflow:hidden; }
+.media { position:relative; width:100%; min-width:0; min-height:220px; max-height:min(53vh,540px); aspect-ratio:16/9; background:#060b12; display:grid; place-items:center; overflow:hidden; }
 .media.drag { outline:2px dashed var(--accent); outline-offset:-5px; }
 .media video,.media img { width:100%; height:100%; object-fit:contain; position:absolute; inset:0; }
 .placeholder { display:grid; justify-items:center; gap:12px; padding:22px; text-align:center; color:var(--muted); }
@@ -85,14 +85,14 @@ details { border-top:1px solid var(--line); padding-top:12px; } summary { cursor
 .swatch { width:10px; height:10px; border-radius:50%; border:1px solid #6f8192; flex-shrink:0; }
 .gallery { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(205px,100%),1fr)); gap:12px; }
 .person { border:1px solid var(--line); border-radius:8px; overflow:hidden; display:grid; align-content:start; background:#0e1723; }
-.person img { width:100%; height:170px; object-fit:contain; background:#070d15; }
-.person .body { display:grid; gap:9px; padding:12px; } .person button { font-size:12px; margin:7px; }
+.person img { width:100%; height:190px; object-fit:contain; background:#070d15; }
+.person .body { display:grid; gap:10px; padding:13px; } .person .provenance { border-top:1px solid var(--line); padding-top:8px; display:grid; gap:4px; } .person details .chips { margin-top:8px; } .legend-dot { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:5px; } .preset-note { line-height:1.55; padding:10px; background:var(--surface); border-radius:6px; } .track-legend { display:flex; flex-wrap:wrap; gap:12px; padding:8px 16px; border-top:1px solid var(--line); color:var(--muted); font-size:12px; } .person button { font-size:12px; margin:7px; }
 .empty { color:var(--muted); font-size:13px; padding:14px 0; }
 .exports { display:flex; gap:8px; flex-wrap:wrap; } .exports a { font-size:12px; }
 .alert { padding:12px 16px; margin-bottom:16px; border:1px solid #76505b; border-radius:8px; background:#301d29; color:#ffd2d7; white-space:pre-wrap; overflow-wrap:anywhere; }
 footer { text-align:center; color:var(--muted); font-size:12px; padding:24px 12px; }
-@media(max-width:1050px) { .metrics { grid-template-columns:repeat(3,minmax(0,1fr)); } .layout { grid-template-columns:minmax(0,1fr) 285px; } .pipeline { gap:6px; } .stage { padding:9px; } }
-@media(max-width:760px) { header { min-height:58px; padding:12px 14px; } .brand small { display:none; } .layout { grid-template-columns:1fr; } .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; } .metric { padding:12px; } .heading { align-items:flex-start; } .heading p { font-size:12px; } .media { min-height:190px; } .queues,.analytics,.pipeline { grid-template-columns:1fr; } .media-foot { flex-wrap:wrap; } }
+@media(max-width:1050px) { .metric:last-child { grid-column:auto; } .metrics { grid-template-columns:repeat(3,minmax(0,1fr)); } .layout { grid-template-columns:minmax(0,1fr) 285px; } .pipeline { gap:6px; } .stage { padding:9px; } }
+@media(max-width:760px) { header { min-height:58px; padding:12px 14px; } .brand small { display:none; } .layout { grid-template-columns:minmax(0,1fr); } .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; } .metric { padding:12px; } .heading { align-items:flex-start; } .heading p { font-size:12px; } .media { min-height:190px; } .queues,.analytics,.pipeline { grid-template-columns:1fr; } .media-foot { flex-wrap:wrap; } }
 @media(max-width:760px) { .media { min-height:240px; max-height:none; } .layout>.column { display:contents; } .layout .panel { order:2; } .layout .column:first-child>.panel:first-child { order:0; } .controls>.panel:first-child { order:1; } .controls>.panel:last-child { order:1; } }
 </style>
 </head>
@@ -103,24 +103,24 @@ footer { text-align:center; color:var(--muted); font-size:12px; padding:24px 12p
 <div class="alert" id="alert" role="alert" hidden></div>
 <section class="metrics" aria-label="Session metrics">
 <div class="metric"><label>Frames processed</label><div class="number" id="framesValue">—</div><small id="frameTotal">Awaiting video</small></div>
-<div class="metric"><label>Session identities</label><div class="number" id="peopleValue">—</div><small id="confirmedValue">— confirmed</small></div>
+<div class="metric"><label>Active tracks</label><div class="number" id="activeValue">—</div><small id="activeDetail">Latest processed frame</small></div><div class="metric"><label>Confirmed session IDs</label><div class="number" id="confirmedValue">—</div><small id="peopleValue">— observed IDs</small></div><div class="metric"><label>Analyzed identities</label><div class="number" id="analyzedValue">—</div><small>Clothing analysis completed</small></div>
 <div class="metric"><label>Processing throughput</label><div class="number"><span id="speedValue">—</span> <span class="unit">fps</span></div><small id="sourceFps">Source: — fps</small></div>
 <div class="metric"><label>Mean frame latency</label><div class="number"><span id="latencyValue">—</span> <span class="unit">ms</span></div><small id="latestLatency">Latest: — ms</small></div>
-<div class="metric"><label>Processing time</label><div class="number"><span id="elapsedValue">—</span> <span class="unit">s</span></div><small id="deviceValue">Device: —</small></div>
+<div class="metric"><label>Preview display rate</label><div class="number"><span id="displayValue">—</span> <span class="unit">fps</span></div><small>Browser image updates</small></div><div class="metric"><label>Encoder submission rate</label><div class="number"><span id="encodeValue">—</span> <span class="unit">fps</span></div><small id="encoderDetail">Video export disabled</small></div><div class="metric"><label>Processing time / total wall time</label><div class="number"><span id="elapsedValue">—</span> <span class="unit">s</span></div><small id="wallValue">Total: — s</small><small id="deviceValue">Device: —</small></div>
 </section>
 <div class="layout">
 <div class="column">
 <section class="panel"><div class="panel-heading"><h2>Video workspace</h2><div class="tabs" aria-label="Video view"><button id="sourceTab" aria-pressed="true" disabled>Original</button><button id="analysisTab" aria-pressed="false" disabled>Analysis</button></div></div>
-<div id="dropzone" class="media"><div class="placeholder" id="dropContent"><span class="upload-icon" aria-hidden="true">↑</span><strong>Choose a video to analyze</strong><span>Drop a video here or browse local files.</span><button class="primary" id="chooseButton">Choose video</button><small id="uploadLimit">Up to 512 MB</small></div><video id="sourceVideo" aria-label="Original video" controls playsinline hidden></video><img id="liveImage" alt="Latest annotated frame" hidden><video id="resultVideo" aria-label="Annotated video" controls playsinline hidden></video><div id="waiting" class="placeholder" hidden><span class="upload-icon" aria-hidden="true">◈</span><strong id="waitingText">Preparing analysis</strong><small id="waitingNote">Annotated frames will appear here.</small></div></div>
+<div id="dropzone" class="media"><div class="placeholder" id="dropContent"><span class="upload-icon" aria-hidden="true">↑</span><strong>Choose a video to analyze</strong><span>Drop a video here or browse local files.</span><button class="primary" id="chooseButton">Choose video</button><small id="uploadLimit">Up to 512 MB</small></div><video id="sourceVideo" aria-label="Original video" controls playsinline hidden></video><img id="liveImage" alt="Latest annotated frame" hidden><video id="resultVideo" aria-label="Annotated video" controls playsinline hidden></video><div id="waiting" class="placeholder" hidden><span class="upload-icon" aria-hidden="true">◈</span><strong id="waitingText">Preparing analysis</strong><small id="waitingNote">Annotated frames will appear here.</small><a class="button primary" id="completedDownload" hidden download>Download session results</a></div></div>
 <input id="fileInput" type="file" accept="video/*,.avi,.mkv,.mov,.webm" hidden>
 <div class="media-foot row"><span id="fileName">Local video input</span><span id="previewFrame" class="mono">No preview</span></div>
-<div id="progressPanel" class="progress" hidden><div class="row"><strong id="phaseText">Preparing analysis</strong><span class="mono" id="progressText">0 frames</span></div><div class="track" role="progressbar" aria-label="Analysis progress" aria-valuemin="0" aria-valuemax="100" id="progressBar"><div class="fill" id="progressFill"></div></div><small id="progressNote">Model initialization may take a moment.</small></div></section>
+<div class="track-legend" id="trackLegend" hidden><span id="confirmedLegend"><i class="legend-dot" style="background:#4cd7ba"></i>C · Confirmed ID</span><span id="pendingLegend"><i class="legend-dot" style="background:#f5c46b"></i>P · Pending ID</span><span id="idLegend">ID = anonymous session ID · T = tracker ID</span><span id="maskLegend">Masks appear only on their selected source frame.</span></div><div id="progressPanel" class="progress" hidden><div class="row"><strong id="phaseText">Preparing analysis</strong><span class="mono" id="progressText">0 frames</span></div><div class="track" role="progressbar" aria-label="Analysis progress" aria-valuemin="0" aria-valuemax="100" id="progressBar"><div class="fill" id="progressFill"></div></div><small id="progressNote">Model initialization may take a moment.</small></div></section>
 <section class="panel"><div class="panel-heading"><h2>Pipeline monitoring</h2><span class="muted" id="pipelineMode">Waiting for analysis</span></div><div class="body stack"><div class="pipeline"><div class="stage"><strong>Decode &amp; detect</strong><span class="mono" id="detectionTime">— ms / call</span><small id="detectionCalls">—</small></div><div class="stage"><strong>Track &amp; confirm</strong><span class="mono" id="trackingTime">— ms / call</span><small id="trackingCalls">—</small></div><div class="stage"><strong>Fashion &amp; output</strong><span class="mono" id="fashionTime">— ms / person</span><small id="renderTime">Render: —</small></div></div><div class="queues"><div class="queue"><div class="row"><span>Detection → tracking</span><span id="queueDetection" class="mono">—</span></div><div class="track"><div class="fill" id="queueDetectionBar"></div></div><small id="queueDetectionPeak">Peak: —</small></div><div class="queue"><div class="row"><span>Tracking → output</span><span id="queueTracking" class="mono">—</span></div><div class="track"><div class="fill" id="queueTrackingBar"></div></div><small id="queueTrackingPeak">Peak: —</small></div></div><small>Mean host-observed stage time. Frame latency includes queue waits. Live GPU timing uses normal execution without per-call synchronization.</small></div></section>
 <section class="panel" id="analytics"><div class="panel-heading"><h2>Clothing analytics</h2><span id="analyticsCount" class="muted">— analyzed</span></div><div class="body analytics"><div><h3>Category prevalence</h3><div id="categoryBars" class="bars"><p class="empty">Awaiting clothing results.</p></div></div><div><h3>Dominant garment colors</h3><div id="colorCounts" class="colors"><p class="empty">Awaiting clothing results.</p></div></div><small>Prevalence uses analyzed session identities. Colors are approximate garment counts; coverage is selected crop area.</small></div></section>
 <section class="panel"><div class="panel-heading"><h2>Anonymous person gallery</h2><span class="badge" id="resultsCount">0 confirmed</span></div><div class="body"><p class="empty" id="resultsEmpty">Confirmed identities appear here after sufficient valid tracked observations.</p><div id="resultsGrid" class="gallery"></div><small id="galleryNote" hidden>Each card records the selected source frame and confirmation frame.</small></div></section>
 </div>
 <div class="column controls">
-<section class="panel"><div class="panel-heading"><h2>Analysis controls</h2><button id="replaceButton">Choose video</button></div><div class="body stack"><label class="field">Compute device<select id="device"><option value="auto">Auto (GPU if available)</option><option value="cpu">CPU</option><option value="cuda">CUDA GPU</option></select></label><label class="field">Output width<select id="outputWidth"><option value="1280">1280 px</option><option value="640">640 px</option><option value="1920">1920 px</option><option value="0">Original resolution</option></select></label><label class="field">Frame limit<input id="maxFrames" type="number" min="1" max="20000" value="300" required></label><details><summary>Preview, export and image retention</summary><div class="stack"><label class="field">Preview longest side (px)<input id="previewMaxSide" type="number" min="160" max="1920" value="960" required></label><label class="field">Preview update rate (FPS)<input id="previewFps" type="number" min="0" max="10" step="0.5" value="2" required></label><label class="check"><input type="checkbox" id="export_video">Save annotated video</label><label class="check"><input type="checkbox" id="save_crops">Save source crops</label><label class="check"><input type="checkbox" id="save_overlays">Save segmentation overlays</label><label class="check"><input type="checkbox" id="save_masks">Save garment masks</label><label class="check"><input type="checkbox" id="save_preview">Keep final preview</label><label class="check"><input type="checkbox" id="retain_uploads">Retain uploaded video</label><small>Structured metadata is always saved. Live preview is available during processing.</small></div></details><div class="buttons"><button class="primary" id="runButton" disabled>Run analysis</button><button class="danger" id="stopButton" hidden>Cancel analysis</button></div><small id="settingsNote">Anonymous IDs are scoped to one video session.</small></div></section>
+<section class="panel"><div class="panel-heading"><h2>Analysis controls</h2><button id="replaceButton">Choose video</button></div><div class="body stack"><label class="field">Processing preset<select id="preset"><option value="performance">Performance Mode</option><option value="visual">Visual Analysis Mode</option><option value="full_export">Full Export Mode</option><option value="custom">Custom settings</option></select></label><small class="preset-note" id="presetNote">Metadata only with optional lightweight preview. Prioritizes throughput.</small><label class="field">Compute device<select id="device"><option value="auto">Auto (GPU if available)</option><option value="cpu">CPU</option><option value="cuda">CUDA GPU</option></select></label><small>Auto uses CUDA when available. FP32 is the validated precision.</small><label class="field">Output width<select id="outputWidth"><option value="1280">1280 px</option><option value="640">640 px</option><option value="1920">1920 px</option><option value="0">Original resolution</option></select></label><small>Limits exported video size independently of preview resolution.</small><label class="field">Frame limit<input id="maxFrames" type="number" min="1" max="20000" value="300" required></label><details><summary>Preview, export and image retention</summary><div class="stack"><label class="field">Preview longest side (px)<input id="previewMaxSide" type="number" min="160" max="1920" value="960" required></label><label class="field">Preview update rate (FPS)<input id="previewFps" type="number" min="0" max="10" step="0.5" value="2" required></label><small>Preview rates above 2 FPS increase image encoding and polling. Zero disables live preview.</small><label class="check"><input type="checkbox" id="draw_boxes">Draw track boxes and ID labels</label><label class="check"><input type="checkbox" id="draw_masks">Draw current-frame masks</label><label class="field">Mask opacity (0–1)<input id="maskOpacity" type="number" value="0.55" min="0" max="1" step="0.05" required></label><label class="check"><input type="checkbox" id="export_video">Save annotated video</label><label class="field">Video format<select id="videoFormat"><option value="mp4">MP4 · H.264</option><option value="webm">WebM · VP8</option><option value="avi">AVI · MJPEG</option></select></label><label class="field">Encoder<select id="videoEncoder"><option value="auto">Auto (runtime probe)</option><option value="software">Software</option><option value="nvenc">NVIDIA NVENC (MP4)</option><option value="opencv">OpenCV</option></select></label><small id="encoderNote">Auto probes compatible backends. Video export adds encoding and final verification time.</small><label class="check"><input type="checkbox" id="save_crops">Save source crops</label><label class="check"><input type="checkbox" id="save_overlays">Save segmentation overlays</label><label class="check"><input type="checkbox" id="save_masks">Save garment masks</label><label class="check"><input type="checkbox" id="save_preview">Keep final preview</label><label class="check"><input type="checkbox" id="retain_uploads">Retain uploaded video</label><small>Structured JSON and CSV reports are always available. Retain private images only when needed.</small></div></details><div class="buttons"><button class="primary" id="runButton" disabled>Run analysis</button><button class="danger" id="stopButton" hidden>Cancel analysis</button></div><small id="settingsNote">Anonymous IDs are scoped to one video session.</small></div></section>
 <section class="panel"><div class="panel-heading"><h2>Host resources</h2><small id="sampleCount">Waiting</small></div><div class="body resource"><div><small>System CPU</small><strong id="cpuValue">—</strong></div><div><small>Process CPU (one core)</small><strong id="processCpu">—</strong></div><div><small>Process RAM</small><strong id="ramValue">—</strong></div><div><small>System RAM used</small><strong id="systemRam">—</strong></div><div class="resource-gpu"><small>Physical GPU telemetry</small><div class="stack" id="gpuList"><span class="muted">Unavailable</span></div></div></div></section>
 <section class="panel"><div class="panel-heading"><h2>Model readiness</h2></div><div class="body models" id="modelList"><span class="muted">Checking local model files…</span></div><div class="body" id="setupHelp" hidden><small>Follow docs/dashboard.md to set up local checkpoints, then restart the service.</small></div><div class="body"><details><summary>Quick guide</summary><div class="stack"><small>Choose a clip with clearly visible people. Select Auto to use CUDA when available. Start with a short frame limit and inspect the Analysis view.</small><small>Clothing cards require repeated valid tracked observations. Track loss may create additional anonymous IDs.</small><small>Review the retained outputs in Session exports. See docs/dashboard.md for model setup and troubleshooting.</small></div></details></div></section>
 <section class="panel"><div class="panel-heading"><h2>Session exports</h2></div><div class="body stack"><p class="muted" id="exportNote">Exports become available after processing.</p><div class="exports" id="exportLinks"></div></div></section>
@@ -141,7 +141,35 @@ const percent = value => typeof value === 'number' ? num(value, 0) + '%' : '—'
 const mib = value => typeof value === 'number' ? num(value / 1048576, 0) + ' MiB' : '—';
 const label = value => String(value).replaceAll('-', ' ');
 const retention = ['export_video','save_crops','save_overlays','save_masks','save_preview','retain_uploads'];
-const controls = ['device','outputWidth','maxFrames','previewMaxSide','previewFps','fileInput','chooseButton','replaceButton',...retention];
+const settingIds = {device:'device',output_width:'outputWidth',max_frames:'maxFrames',
+  preview_max_side:'previewMaxSide',preview_fps:'previewFps',video_format:'videoFormat',
+  video_encoder:'videoEncoder',mask_opacity:'maskOpacity'};
+const switches = [...retention,'draw_boxes','draw_masks'];
+const controls = ['preset',...Object.values(settingIds),'fileInput','chooseButton','replaceButton',...switches];
+const presetNotes = {
+  performance:'Metadata only, preview off by default. Enable a low-rate preview in the settings below.',
+  visual:'Live annotated preview, selected crops and segmentation overlays. Video encoding is disabled.',
+  full_export:'Annotated MP4, masks, crops and overlays. Encoding, verification and storage add processing time.',
+  custom:'Individual settings apply to the next analysis. Structured metadata remains available.'
+};
+let presets = {};
+let firstPreviewDisplay = null, lastPreviewDisplay = null, displayedPreviews = 0, lastDisplayVersion = -1;
+function updatePresetNote() {
+  put('presetNote',presetNotes[$('preset').value]);
+  const exported = $('export_video').checked;
+  $('videoFormat').disabled = busy || !exported;
+  $('videoEncoder').disabled = busy || !exported;
+  put('encoderNote',!exported ? 'Video encoding is disabled. Preview and image retention are independent.' :
+    'Auto probes compatible backends. NVENC requires MP4 and a compatible FFmpeg installation. Export adds encoding and verification time.');
+}
+function applyPreset(name) {
+  if (presets[name]) applySettings(presets[name]);
+  $('preset').value = name;
+  updatePresetNote();
+}
+function matchPreset(options) {
+  return Object.keys(presets).find(name => Object.entries(presets[name]).every(([k,v]) => options[k] === v)) || 'custom';
+}
 let file = null, sourceBlob = null, previewBlob = null, upload = null, job = null, latest = null;
 let busy = false, ready = false, view = 'source', timer = null, galleryCount = 0, previewVersion = -1;
 let uploadRequest = null, previewPending = false, cancelPending = false;
@@ -157,7 +185,7 @@ function progress(value, text) {
 }
 function setBusy(value) {
   busy = value;
-  controls.forEach(id => $(id).disabled = value);
+  controls.forEach(id => $(id).disabled = value); updatePresetNote();
   $('runButton').disabled = value || !file || !ready;
   show('stopButton', value);
   $('stopButton').disabled = cancelPending || !!latest?.cancel_requested;
@@ -179,6 +207,8 @@ function selectView(next) {
   const output = next === 'analysis' && inlineVideo(latest?.video);
   const live = next === 'analysis' && !output && !!previewBlob && !!latest?.preview;
   show('sourceVideo', original); show('resultVideo', output); show('liveImage', live);
+  show('trackLegend', next === 'analysis' && !!job && (latest?.options?.draw_boxes || latest?.options?.draw_masks));
+  show('confirmedLegend',!!latest?.options?.draw_boxes); show('pendingLegend',!!latest?.options?.draw_boxes); show('maskLegend',!!latest?.options?.draw_masks); show('idLegend',!!latest?.options?.draw_boxes);
   show('dropContent', !file && !job && !busy);
   show('waiting', !original && !output && !live && (!!file || !!job || busy));
   if (!original && !$('sourceVideo').paused) $('sourceVideo').pause();
@@ -212,6 +242,7 @@ async function refreshPreview() {
 function resetSession() {
   clearTimeout(timer);
   job = null; latest = null; galleryCount = 0; cancelPending = false;
+  firstPreviewDisplay = lastPreviewDisplay = null; displayedPreviews = 0; lastDisplayVersion = -1; show('completedDownload',false);
   aggregateKey = ''; exportKey = ''; gpuKey = '';
   localStorage.removeItem('didban-job');
   releasePreview();
@@ -274,10 +305,20 @@ function sendVideo() {
 function renderMetrics(state) {
   put('framesValue',count(state.frames));
   put('frameTotal',state.total ? 'of ' + count(state.total) + ' frames' : 'Frame total unavailable');
-  put('peopleValue',count(state.people)); put('confirmedValue',count(state.confirmed) + ' confirmed');
+  put('activeValue',count(state.active_tracks));
+  put('activeDetail',count(state.pending_tracks) + ' pending · ' + (state.state === 'running' ? 'latest frame' : 'last frame'));
+  put('peopleValue',count(state.people) + ' observed IDs'); put('confirmedValue',count(state.confirmed));
+  put('analyzedValue',count(state.analyzed ?? state.aggregates?.analyzed_people));
+  put('displayValue',num(displayedPreviews > 1 && lastPreviewDisplay > firstPreviewDisplay ?
+    (displayedPreviews-1)*1000/(lastPreviewDisplay-firstPreviewDisplay) : state.display_fps));
   put('speedValue',num(state.processing_fps)); put('sourceFps','Source: ' + num(state.input_fps) + ' fps');
   put('elapsedValue',num(state.elapsed)); put('deviceValue',state.device ? state.device.toUpperCase() + ' · ' + (state.precision || '—') : 'Device: —');
   const t = state.telemetry || {}, stages = t.stages || {};
+  put('wallValue','Total: ' + num(state.runtime_profile?.timing_seconds?.total ?? t.wall_seconds) + ' s');
+  const submissionMs = state.encoding?.mean_write_ms ?? stages.encode?.mean_ms;
+  put('encodeValue',num(submissionMs > 0 ? 1000/submissionMs : null));
+  put('encoderDetail',state.encoding ? state.encoding.encoder + ' · ' + num(state.output_playback_fps) + ' playback fps' :
+    state.options?.export_video ? 'Submission service rate' : 'Video export disabled');
   put('latencyValue',num(t.latency_mean_ms)); put('latestLatency','Latest: ' + num(t.latency_last_ms) + ' ms');
   put('pipelineMode',state.execution_mode ? (state.execution_mode === 'threaded' ? '3 workers' : 'Sequential') + ' · ' + (state.tracking_mode || '—') : 'Waiting for analysis');
   for (const stage of ['detection','tracking']) {
@@ -285,7 +326,7 @@ function renderMetrics(state) {
     put(stage+'Calls',count(stages[stage]?.calls) + ' completed calls');
   }
   put('fashionTime',num(stages.fashion?.mean_ms) + ' ms / person');
-  put('renderTime','Render: ' + num(stages.render?.mean_ms) + ' ms · Encode: ' + num(stages.encode?.mean_ms) + ' ms');
+  put('renderTime','Render ' + num(stages.render?.mean_ms) + ' ms · JPEG ' + count(stages.preview?.calls) + ' · Encode ' + num(stages.encode?.mean_ms) + ' ms');
   for (const [id,name] of [['queueDetection','detection_to_tracking'],['queueTracking','tracking_to_consumer']]) {
     const q = t.queues?.[name];
     put(id,q ? q.depth + ' / ' + q.capacity : '—');
@@ -298,6 +339,12 @@ function element(tag, text, cls) {
   if (text !== undefined) node.textContent = text;
   if (cls) node.className = cls;
   return node;
+}
+const garmentColors = ['red','orange','yellow','green','blue','purple','pink','brown','gray','grey','white','black','beige','cyan'];
+function colorSwatch(color) {
+  const swatch = element('span',undefined,'swatch');
+  if (garmentColors.includes(color)) swatch.style.background = color;
+  return swatch;
 }
 function drawGallery(state) {
   if (state.gallery_offset !== galleryCount) {
@@ -323,20 +370,35 @@ function drawGallery(state) {
       }
     }
     const body = element('div',undefined,'body');
-    body.append(element('h3','Person ' + record.person_id),
-      element('small','Source frame ' + record.frame_id + ' · ' + num(record.timestamp,2) + ' s'),
-      element('small','Confirmed at frame ' + record.confirmation_frame_id + ' · ' + record.confirmed_frames + ' valid observations'));
-    if (!record.image && !record.source_image) body.append(element('small','Image unavailable or retention disabled'));
+    const title = element('div',undefined,'row');
+    title.append(element('h3','Session ID ' + record.person_id),element('span','Confirmed','badge ready'));
+    body.append(title);
+    if (!record.image && !record.source_image) body.append(element('small','Metadata retained · no image saved'));
     const chips = element('div',undefined,'chips');
-    for (const category of record.categories || []) {
-      const chip = element('span',label(category.label) + ' · ' + num(category.coverage * 100) + '%' +
-        (category.color ? ' · ' + category.color : '') + (category.present ? '' : ' · small region'),'chip');
-      const rgb = record.mask_colors?.[category.label];
-      if (rgb) chip.style.borderLeft = '3px solid rgb(' + rgb.join(',') + ')';
+    for (const category of (record.categories || []).filter(c=>c.garment && c.present)) {
+      const chip = element('span',undefined,'chip');
+      chip.append(colorSwatch(category.color),element('span',label(category.label) + ' · ' +
+        (category.color || 'unknown') + ' · ' + num(category.coverage * 100) + '%'));
       chips.append(chip);
     }
-    if (!chips.children.length) chips.append(element('small',record.categories ? 'No predicted foreground regions' : 'Clothing analysis unavailable'));
-    body.append(chips); card.append(body); $('resultsGrid').append(card); galleryCount++;
+    if (!chips.children.length) chips.append(element('small',record.categories ? 'No garments met the presence threshold' : 'Clothing analysis unavailable'));
+    body.append(chips);
+    if (record.categories?.length) {
+      const detail=element('details'), legend=element('div',undefined,'chips');
+      detail.append(element('summary','Segmentation classes'));
+      for (const category of record.categories) {
+        const rgb=record.mask_colors?.[category.label];
+        const chip=element('span',undefined,'chip'), swatch=element('span',undefined,'swatch');
+        if (rgb) swatch.style.background='rgb(' + rgb.join(',') + ')';
+        chip.append(swatch,element('span',label(category.label)+' · '+num(category.coverage*100)+'%'));
+        legend.append(chip);
+      }
+      detail.append(legend); body.append(detail);
+    }
+    const provenance=element('div',undefined,'provenance');
+    provenance.append(element('small','Selected source frame ' + record.frame_id + ' · ' + num(record.timestamp,2) + ' s'),
+      element('small','Confirmed at frame ' + record.confirmation_frame_id + ' · ' + record.confirmed_frames + ' valid observations'));
+    body.append(provenance); card.append(body); $('resultsGrid').append(card); galleryCount++;
   }
   put('resultsCount',galleryCount + ' confirmed'); show('resultsEmpty',galleryCount === 0); show('galleryNote',galleryCount > 0);
 }
@@ -357,9 +419,8 @@ function renderAnalytics(a) {
     bars.append(row);
   }
   for (const [name,n] of Object.entries(a?.garment_color_counts || {}).sort((x,y)=>y[1]-x[1])) {
-    const chip = element('span',undefined,'chip'), swatch = element('span',undefined,'swatch');
-    if (['red','orange','yellow','green','blue','purple','pink','brown','gray','grey','white','black','beige','cyan'].includes(name)) swatch.style.background = name;
-    chip.append(swatch,element('span',label(name) + ' · ' + n)); colors.append(chip);
+    const chip = element('span',undefined,'chip');
+    chip.append(colorSwatch(name),element('span',label(name) + ' · ' + n)); colors.append(chip);
   }
   if (!bars.children.length) bars.append(element('p','No analyzed garment categories yet.','empty'));
   if (!colors.children.length) colors.append(element('p','No present garment colors yet.','empty'));
@@ -395,7 +456,7 @@ function renderExports(state) {
 }
 function render(state) {
   latest = state;
-  if (!file && state.options) applySettings(state.options);
+  if (!file && state.options) { applySettings(state.options); $('preset').value=matchPreset(state.options); }
   renderMetrics(state); drawGallery(state); renderAnalytics(state.aggregates);
   renderResources(state.resources || {}); renderExports(state);
   put('stateBadge',state.cancel_requested && state.state==='running' ? 'Cancelling' : state.state);
@@ -407,8 +468,14 @@ function render(state) {
     (state.telemetry?.failure_stage ? ' · Failed stage: ' + label(state.telemetry.failure_stage) : '') +
     (state.preview_warning ? ' · '+state.preview_warning : ''));
   put('waitingText',state.phase);
-  put('waitingNote',state.video && !inlineVideo(state.video) ? 'Download the annotated video to play locally.' :
-    state.state === 'running' ? 'Annotated frames will appear here.' : 'No retained preview or browser-playable annotated video.');
+  const metadataComplete = state.state !== 'running' && !!state.download && !state.video && !state.preview;
+  put('waitingNote',metadataComplete ? count(state.frames) + ' frames processed · ' + count(state.confirmed) +
+    ' confirmed IDs. Review the gallery and clothing analytics below.' :
+    state.video && !inlineVideo(state.video) ? 'Download the annotated video to play locally.' :
+    state.state === 'running' ? (state.options?.preview_fps === 0 ? 'Live preview is disabled. Analysis continues.' : 'Annotated frames will appear here.') :
+    'Session artifacts are listed in Session exports.');
+  show('completedDownload',metadataComplete);
+  if (metadataComplete) $('completedDownload').href=artifact(state.download);
   if (!state.preview) { releasePreview(); put('previewFrame','No live preview'); }
   if (inlineVideo(state.video)) put('previewFrame','Playback: ' + num(state.output_playback_fps) + ' fps');
   setBusy(state.state === 'running'); selectView(view);
@@ -457,6 +524,11 @@ $('runButton').onclick = async () => {
   if (!file || busy || !ready) return;
   const limit = Number($('maxFrames').value);
   const previewSide = Number($('previewMaxSide').value), previewRate = Number($('previewFps').value);
+  const opacity = Number($('maskOpacity').value);
+  if (!Number.isFinite(opacity) || opacity < 0 || opacity > 1) { message('Choose a mask opacity from 0 to 1.'); return; }
+  if ($('export_video').checked && $('videoEncoder').value==='nvenc' && $('videoFormat').value!=='mp4') {
+    message('NVENC requires MP4 output. Choose MP4 or a compatible encoder.'); return;
+  }
   if (!Number.isInteger(previewSide) || previewSide < 160 || previewSide > 1920 ||
       !Number.isFinite(previewRate) || previewRate < 0 || previewRate > 10) {
     message('Choose a preview side of 160–1920 pixels and rate of 0–10 FPS.'); return;
@@ -468,8 +540,9 @@ $('runButton').onclick = async () => {
     upload = upload || await sendVideo();
     $('stopButton').disabled=true; put('phaseText','Starting analysis'); progress(0,'0 frames');
     const settings={upload_id:upload,max_frames:limit,device:$('device').value,output_width:Number($('outputWidth').value),
-      preview_max_side:previewSide,preview_fps:previewRate,preview:!document.hidden && previewRate>0};
-    retention.forEach(name=>settings[name]=$(name).checked);
+      preview_max_side:previewSide,preview_fps:previewRate,preview:!document.hidden && previewRate>0,
+      preset:$('preset').value,video_format:$('videoFormat').value,video_encoder:$('videoEncoder').value,mask_opacity:opacity};
+    switches.forEach(name=>settings[name]=$(name).checked);
     job=(await api('/api/jobs',settings)).id;
     localStorage.setItem('didban-job',job); setBusy(true); poll();
   } catch (error) {
@@ -487,20 +560,28 @@ $('stopButton').onclick = async () => {
 };
 document.addEventListener('visibilitychange',() => { if (!document.hidden) refreshPreview(); });
 function applySettings(options) {
-  if (options.device) $('device').value=options.device;
-  if (options.output_width!==undefined) $('outputWidth').value=options.output_width;
-  if (options.preview_max_side!==undefined) $('previewMaxSide').value=options.preview_max_side;
-  if (options.preview_fps!==undefined) $('previewFps').value=options.preview_fps;
-  if (options.max_frames) $('maxFrames').value=options.max_frames;
-  retention.forEach(name=>{ if (typeof options[name] === 'boolean') $(name).checked=options[name]; });
+  Object.entries(settingIds).forEach(([name,id])=>{if (options[name] !== undefined && options[name] !== null) $(id).value=options[name];});
+  switches.forEach(name=>{if (typeof options[name] === 'boolean') $(name).checked=options[name];});
 }
+$('preset').onchange=()=>applyPreset($('preset').value);
+for (const id of [...Object.values(settingIds),...switches]) {
+  $(id).addEventListener('change',()=>{$('preset').value='custom'; updatePresetNote();});
+}
+$('liveImage').addEventListener('load',()=>{
+  if (!job || document.hidden || view !== 'analysis' || previewVersion === lastDisplayVersion || !previewBlob) return;
+  lastDisplayVersion=previewVersion;
+  const now=performance.now();
+  if (firstPreviewDisplay===null) firstPreviewDisplay=now;
+  lastPreviewDisplay=now; displayedPreviews++;
+  put('displayValue',num(displayedPreviews > 1 && lastPreviewDisplay > firstPreviewDisplay ? (displayedPreviews-1)*1000/(lastPreviewDisplay-firstPreviewDisplay) : null));
+});
 (async () => {
   try {
     const health=await api('/api/health');
     ready=health.checks.every(check=>check.ready); maxUpload=health.max_upload_mb;
     put('uploadLimit','Up to ' + maxUpload + ' MB'); put('readyBadge',ready?'Models ready':'Setup needed');
     $('readyBadge').className='badge ' + (ready?'ready':'missing');
-    applySettings(health.defaults || {device:health.device});
+    presets=health.presets || {}; applySettings(health.defaults || {device:health.device}); applyPreset('performance');
     put('settingsNote',health.confirmation_frames + ' valid observations per confirmation · anonymous video-session IDs');
     $('modelList').replaceChildren();
     for (const check of health.checks) {

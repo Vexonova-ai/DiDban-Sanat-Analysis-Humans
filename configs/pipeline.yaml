@@ -27,6 +27,9 @@ pipeline:
   preview_fps: 2.0
   resource_sample_interval: 2.0
   warmup_models: true
+  draw_boxes: true
+  draw_masks: true
+  mask_opacity: 0.55
 storage:
   output_dir: outputs/
   save_masks: true

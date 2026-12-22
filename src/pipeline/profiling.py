@@ -241,6 +241,9 @@ class RunProfiler:
             }
             count = self._latency_count
             return {
+                "wall_seconds": (self.ended or perf_counter()) - self.started
+                if self.started is not None
+                else None,
                 "latency_mean_ms": self._latency_total * 1000 / count if count else None,
                 "latency_last_ms": self._latency_last * 1000 if count else None,
                 "latency_frames": count,

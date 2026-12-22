@@ -39,6 +39,9 @@ class RunOptions:
     preview_fps: float = 2.0
     resource_sample_interval: float = 2.0
     warmup_models: bool = True
+    draw_boxes: bool = True
+    draw_masks: bool = True
+    mask_opacity: float = 0.55
 
     def __post_init__(self) -> None:
         if self.max_frames is not None and (
@@ -101,6 +104,14 @@ class RunOptions:
             raise ValueError("resource_sample_interval must be finite and positive")
         if type(self.warmup_models) is not bool:
             raise ValueError("warmup_models must be Boolean")
+        if type(self.draw_boxes) is not bool or type(self.draw_masks) is not bool:
+            raise ValueError("Overlay switches must be Boolean")
+        if (
+            type(self.mask_opacity) not in (int, float)
+            or not math.isfinite(self.mask_opacity)
+            or not 0 <= self.mask_opacity <= 1
+        ):
+            raise ValueError("Mask opacity must be between 0 and 1")
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> "RunOptions":
@@ -161,6 +172,9 @@ class RunOptions:
                 "resource_sample_interval", defaults.resource_sample_interval
             ),
             warmup_models=pipeline.get("warmup_models", defaults.warmup_models),
+            draw_boxes=pipeline.get("draw_boxes", defaults.draw_boxes),
+            draw_masks=pipeline.get("draw_masks", defaults.draw_masks),
+            mask_opacity=pipeline.get("mask_opacity", defaults.mask_opacity),
         )
 
 

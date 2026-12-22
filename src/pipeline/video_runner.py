@@ -155,6 +155,9 @@ class VideoRunner:
             "skipped_frames": 0,
             "confirmed": 0,
             "people": 0,
+            "active_tracks": 0,
+            "pending_tracks": 0,
+            "analyzed": 0,
             "results": [],
             "options": asdict(options),
             "total": total,
@@ -298,13 +301,19 @@ class VideoRunner:
             MaskStorage(root, "records", retain=options.save_masks),
             session_id=session.session_id,
         )
-        renderer = VideoRenderer()
+        renderer = VideoRenderer(
+            draw_boxes=options.draw_boxes,
+            draw_masks=options.draw_masks,
+            mask_opacity=options.mask_opacity,
+        )
         writer = None
         encoding = None
         video_name = f"annotated.{options.video_format}"
         seen, results, gallery = set(), [], []
         aggregate_people = -1
         confirmations = []
+        confirmed_ids: set[int] = set()
+        active_tracks = pending_tracks = 0
         tracked_observations = 0
         display_wait_seconds = 0.0
         displayed_frames = 0
@@ -396,6 +405,9 @@ class VideoRunner:
                     session.observe(frame, tracks)
                     tracked_observations += len(tracks)
                     confirmed_count += len(confirmed)
+                    confirmed_ids.update(person.person_id for person in confirmed)
+                    active_tracks = len(tracks)
+                    pending_tracks = sum(track.person_id not in confirmed_ids for track in tracks)
                     confirmations.extend(
                         {"person_id": person.person_id, "frame_id": person.frame_id}
                         for person in confirmed
@@ -424,6 +436,7 @@ class VideoRunner:
                                 frame.frame_id,
                                 save_crop=options.save_crops,
                                 save_overlay=options.save_overlays,
+                                mask_opacity=options.mask_opacity,
                             )
                             session.analyze(result)
                             results.append(result)
@@ -436,7 +449,9 @@ class VideoRunner:
                     rendered = image = None
                     if options.export_video or frame_sink is not None or preview_due:
                         with profiler.measure("render") if profiler else nullcontext():
-                            rendered = renderer.render(frame, tracks, current_masks)
+                            rendered = renderer.render(
+                                frame, tracks, current_masks, confirmed_ids=confirmed_ids
+                            )
                             if options.export_video or frame_sink is not None:
                                 image = rendered
                                 if options.output_width and image.shape[1] > options.output_width:
@@ -499,6 +514,9 @@ class VideoRunner:
                                     "total": total,
                                     "people": len(seen),
                                     "confirmed": confirmed_count,
+                                    "active_tracks": active_tracks,
+                                    "pending_tracks": pending_tracks,
+                                    "analyzed": len(results),
                                     "results": list(results),
                                     **(
                                         {
@@ -520,7 +538,9 @@ class VideoRunner:
             if frames and options.save_preview and last_preview_attempt != frame.frame_id:
                 if rendered is None:
                     with profiler.measure("render") if profiler else nullcontext():
-                        rendered = renderer.render(frame, tracks, current_masks)
+                        rendered = renderer.render(
+                            frame, tracks, current_masks, confirmed_ids=confirmed_ids
+                        )
                 publish_preview(frame.frame_id, rendered)
             if frames == 0 and not cancel.is_set():
                 if profiler is not None:
@@ -601,6 +621,9 @@ class VideoRunner:
             "people": len(seen),
             "tracked_observations": tracked_observations,
             "confirmed": confirmed_count,
+            "active_tracks": active_tracks,
+            "pending_tracks": pending_tracks,
+            "analyzed": len(results),
             "confirmations": confirmations,
             "results": results,
             "gallery": gallery,
@@ -644,6 +667,9 @@ class VideoRunner:
                 "total": total,
                 "people": len(seen),
                 "confirmed": confirmed_count,
+                "active_tracks": active_tracks,
+                "pending_tracks": pending_tracks,
+                "analyzed": len(results),
                 "results": list(results),
                 "gallery": list(gallery),
                 "aggregates": report["aggregates"],
