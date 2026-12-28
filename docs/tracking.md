@@ -17,19 +17,27 @@ Embeddings are refreshed according to IdentityConfig; unknown poor-quality crops
 are withheld until a valid embedding can be extracted. New competing tracks that
 resemble the same lost identity are still resolved in call order; this is not global
 multi-object appearance assignment. Ambiguous gallery matches get new identities.
+Explicit ByteTrack-only mode uses the track ID as the anonymous session person ID,
+with no appearance-based reassociation. The same confirmation quality rules apply.
 
 Call TrackingStage.reset before each video, and create a fresh MaskStorage session.
-Stage instances belong to a single worker. Thread queues, cancellation and a full
-application remain Role 04 work; the verification script is a sequential harness.
+Stage instances belong to a single worker. The shared video runner owns bounded
+thread queues, cancellation and session lifecycle. The legacy verification script
+invokes the shared runner in sequential mode by default. See [the standalone CLI
+guide](cli.md) for threaded and live usage.
 
 ## Buffer and quality policy
 
-- Confirm after 15 valid distinct frame observations, not necessarily consecutive.
-- Preserve the selected crop's frame ID, timestamp and bbox; copy published arrays.
+- Confirm after 15 valid distinct frame observations by default; observations need
+  not be consecutive. The required count is configurable.
+- Score valid observations at arrival. Retain the best independent crop, replacing
+  it only for a strictly better score, so ties preserve the earliest observation.
+  Transfer that crop with its original frame ID, timestamp and bbox on confirmation.
 - Send each anonymous person ID only once per video, even after pending TTL expiry.
 - Expire incomplete observations after 30 seconds without a valid observation.
-  Empty packets advance expiration. Keep at most 256 incomplete identities and at
-  most 15 crops each; capacity eviction removes the least recently observed entry.
+  Empty packets advance expiration. Keep at most 256 incomplete identities by
+  default and one best crop each; capacity eviction removes the least recently
+  observed entry.
 - Default validity requires at least 64 crop pixels. Sharpness uses grayscale
   Laplacian variance; score combines log sharpness and log area. Top/left border
   contact halves the score. The shared schema lacks original frame dimensions,
@@ -65,14 +73,14 @@ Preprocessing converts BGR to RGB, resizes to 256x128, applies ImageNet channel
 normalization, runs eval/inference mode, then returns a finite unit embedding.
 Weights load once per instance. Do not commit weights, videos or embeddings.
 
-## Validation and later video run
+## Validation and video run
 
 ```powershell
 uv run --no-sync pytest -q
 uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
 $env:REID_WEIGHTS_PATH = 'weights/osnet_x1_0_msmt17.pth'
-uv run --no-sync pytest -q tests/unit/tracking/test_reid_model.py -k real_osnet
+uv run --no-sync pytest -q -o addopts= tests/unit/tracking/test_reid_model.py -k real_osnet
 $env:RUN_PRETRAINED_INTEGRATION = '1'
 uv run --no-sync pytest -q tests/integration/test_pretrained_tracking.py -o addopts=
 uv run --no-sync python -m scripts.check_tracking authorized-video.mp4 --detector-weights weights/yolov8n.pt --reid-weights weights/osnet_x1_0_msmt17.pth
@@ -107,7 +115,4 @@ Its observed SHA-256 is
 This records the downloaded artifact, not an independently published checksum.
 Pretrained weights remain local and ignored by Git. The tests emitted upstream
 warnings about optional Cython evaluation and the legacy SegFormer reduce_labels
-setting; both inference checks completed. A real people-video run has not been
-performed, so identity stability and parsing accuracy on deployment video remain
-unmeasured. Local detector weights and an authorized video are still needed for
-the video command.
+setting; both inference checks completed. Phase 7 subsequently verified real YOLO, OSNet and SegFormer on generated sample-video sequences. Identity stability and parsing accuracy on labeled moving-person footage remain unmeasured. See [the final validation record](validation.md).

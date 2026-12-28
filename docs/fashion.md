@@ -37,10 +37,21 @@ and LABEL_coverage. Coverage is foreground pixels divided by crop pixels. Presen
 requires positive coverage at least presence_threshold (default 0.01).
 This threshold is a pixel-area ratio, not segmentation confidence; its default is
 not tuned and can suppress small regions such as glasses or belts. Optional
-colors=True adds LABEL_color using coarse masked HSV votes. Regions smaller than
-min_pixels (default 20) return unknown. This is an appearance heuristic sensitive to
-lighting, shadows and multicolored garments; ties use a deterministic bin order.
+colors=True adds LABEL_color for supported garment/accessory labels using masked HSV
+votes with explicit red wraparound, hue intervals, neutral and dark-value handling,
+and a brown low-value orange/yellow bin. Regions smaller than min_pixels (default 20)
+return unknown. Body parsing regions retain presence and coverage without color
+attributes. This is an appearance heuristic sensitive to lighting, shadows and
+multicolored garments; ties use a deterministic bin order.
 No fabric, pattern, fine garment subtype or personal identity is inferred.
+
+Session outputs retain every predicted foreground mask's original label, pixel count,
+crop-area coverage, presence flag, and optional garment color. A shared deterministic
+category palette is used for both selected crop overlays and exact-source-frame video
+rendering. The palette indicates category identity; the estimated garment color is a
+separate attribute. Category masks are validated as disjoint and correctly sized before
+session persistence. Historical selected crops are shown with their own frame metadata.
+See [storage and structured session results](storage.md) for export and retention behavior.
 
 ```python
 from src.fashion.attribute_extractor import AttributeExtractor
@@ -66,8 +77,8 @@ writes input, masks, overlay and JSON measurements under ignored outputs/. The f
 call includes loading time; the second records warm inference with CUDA synchronization.
 
 ```powershell
-uv run --no-sync python -m scripts.check_fashion --device cpu
-uv run --no-sync python -m scripts.check_fashion --device cuda --offline
+uv run --no-sync python -m scripts.check_fashion --device cpu --revision 584abc1e1d260e23c0fc627c5217a09b2b461046
+uv run --no-sync python -m scripts.check_fashion --device cuda --offline --revision 584abc1e1d260e23c0fc627c5217a09b2b461046
 ```
 
 Pass --model and --revision to select a verified checkpoint; --offline disables model

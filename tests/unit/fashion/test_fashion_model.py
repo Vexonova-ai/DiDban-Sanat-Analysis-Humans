@@ -450,7 +450,8 @@ def test_processor_loading_failure_raises_model_load_error(
 
     class FakeAutoImageProcessor:
         @classmethod
-        def from_pretrained(cls, model_id: str) -> None:
+        def from_pretrained(cls, model_id: str, *, use_fast: bool) -> None:
+            assert use_fast is False
             raise RuntimeError("Processor loading failed")
 
     class FakeAutoModel:
@@ -481,7 +482,8 @@ def test_model_loading_failure_raises_model_load_error(
 
     class FakeAutoImageProcessor:
         @classmethod
-        def from_pretrained(cls, model_id: str) -> FakeProcessor:
+        def from_pretrained(cls, model_id: str, *, use_fast: bool) -> FakeProcessor:
+            assert use_fast is False
             return FakeProcessor()
 
     class FakeAutoModel:

@@ -27,6 +27,9 @@ def test_present_masks_are_disjoint_and_omit_absent_labels() -> None:
         ((0, 0, 0), "black"),
         ((255, 255, 255), "white"),
         ((100, 100, 100), "gray"),
+        ((0, 128, 255), "orange"),
+        ((0, 100, 130), "brown"),
+        ((255, 0, 255), "pink"),
     ],
 )
 def test_color_uses_only_masked_bgr_pixels(bgr: tuple, name: str) -> None:
@@ -44,6 +47,18 @@ def test_small_color_region_is_unknown() -> None:
         np.zeros((2, 2, 3), dtype=np.uint8), {"Shirt": np.ones((2, 2), dtype=bool)}
     )
     assert attrs["Shirt_color"] == "unknown"
+
+
+def test_color_votes_use_dominant_garment_pixels_and_exclude_body_regions():
+    image = np.zeros((10, 10, 3), dtype=np.uint8)
+    image[:6] = (255, 0, 0)
+    image[6:8] = (0, 0, 255)
+    image[8:] = (0, 255, 255)
+    shirt = np.zeros((10, 10), dtype=bool)
+    shirt[:8] = True
+    result = AttributeExtractor(colors=True).extract(image, {"Shirt": shirt, "Face": ~shirt})
+    assert result["Shirt_color"] == "blue" and result["Shirt_coverage"] == 0.8
+    assert result["Face_coverage"] == 0.2 and "Face_color" not in result
 
 
 @pytest.mark.parametrize("count", [0, -1, True, 2.5])

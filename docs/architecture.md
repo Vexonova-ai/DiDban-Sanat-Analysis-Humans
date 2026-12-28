@@ -1,6 +1,6 @@
-# Intended architecture
+# Implemented architecture
 
-Phase 0 defines boundaries only. No feature application is implemented.
+The local dashboard implements ordered bounded worker queues.
 
 ```mermaid
 flowchart TD
@@ -16,15 +16,18 @@ flowchart TD
   I --> J[PersonBuffer: 15 valid observations]
   J --> K[QualitySelector]
   K --> L[ConfirmedPerson]
-  L --> Q2[Bounded Queue 2]
-  Q2 --> M[SegFormer B2 Clothes]
+  I --> Q2[Bounded Queue 2: tracked frame and confirmations]
+  L --> Q2
+  Q2 --> M[SegFormer B2 Clothes when confirmed]
   M --> N[MaskExtractor]
   N --> O[AttributeExtractor]
   O --> P[FashionResult]
-  P --> R[Storage and Evaluation]
+  P --> R[Storage and rendering]
+  Q2 --> R
+  R --> S[Session exports and preview]
 ```
 
-Three future application worker threads have these responsibilities:
+Three application worker threads have these responsibilities:
 
 1. Detection: video reading, frame preparation, detection and cropping.
 2. Tracking: ByteTrack, OSNet, identity management, buffer and quality selection.
@@ -37,19 +40,21 @@ from the three application workers.
 
 Published arrays must not be mutated. Define ownership and copy boundaries. Workers
 must propagate exceptions, unblock waiting peers, release resources and coordinate
-end-of-stream and shutdown without deadlocks. Sentinel formats, timeouts, error
-transport and reset lifecycle remain decisions for integration. Validate a sequential
-application before implementing concurrency; neither is supplied here.
+end-of-stream and shutdown without deadlocks. The transport uses an end sentinel, timed queue operations and a shared stop event.
+Worker errors reach the job manager; consumer errors stop producers. Both producers
+are joined before tracker reset. Cancellation waits for current native inference.
+The job thread owns fashion, storage and rendering; dedicated threads own detection
+and tracking. Frames are never dropped to improve reported throughput.
 
-## Proposed buffer policy
+## Implemented buffer policy
 
 Count valid observations from distinct frames, require fifteen, and initially allow
 non-consecutive observations. Select a suitable source crop while retaining its frame
 and timestamp. Confirm each anonymous identity once per video session. Explicit reset
 clears session state. Preserve a session confirmation record beyond temporary buffer
-expiration to prevent duplicate confirmation. Quality thresholds, expiration periods,
-memory limits, duplicate-frame handling and reappearance behavior need agreement and
-tests. No buffer algorithm is implemented.
+expiration to prevent duplicate confirmation. Configurable quality thresholds, expiration periods,
+memory limits, duplicate-frame handling and reappearance behavior have regression
+tests. The implemented buffer policy is described in tracking.md.
 
 Use object-oriented adapters, SOLID responsibility boundaries and dependency inversion
 through shared ABCs. Keep model inference, identity logic, persistence and orchestration

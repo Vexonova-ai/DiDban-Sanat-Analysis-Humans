@@ -168,6 +168,19 @@ class ReIDModel:
         self._mean = torch.tensor(c.mean, dtype=torch.float32, device=self._device).view(1, 3, 1, 1)
         self._std = torch.tensor(c.std, dtype=torch.float32, device=self._device).view(1, 3, 1, 1)
 
+    def warmup(self) -> None:
+        """Exercise preprocessing and inference on an artificial crop."""
+        width, height = self._size
+        self.extract(np.full((height, width, 3), 127, dtype=np.uint8))
+
+    def runtime_info(self) -> dict:
+        """Return the actual network parameter device and dtype."""
+        parameter = next(self._net.parameters(), None)
+        return {
+            "device": str(parameter.device) if parameter is not None else None,
+            "dtype": str(parameter.dtype) if parameter is not None else None,
+        }
+
     def _preprocess(self, person_image: np.ndarray) -> torch.Tensor:
         """BGR uint8 H x W x 3 crop -> normalized (1, 3, H', W') float tensor (RGB)."""
         if (

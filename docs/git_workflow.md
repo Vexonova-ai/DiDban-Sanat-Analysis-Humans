@@ -9,8 +9,7 @@ A **pull request** proposes integration and supplies CI and **code review**, whe
 teammates inspect correctness and maintainability. A **merge conflict** needs manual
 reconciliation of incompatible edits.
 
-main holds stable releases; develop integrates reviewed work. chore/bootstrap contains
-Phase 0. Feature PRs target develop. Use Conventional Commits (`feat:`, `fix:`, `test:`,
+main holds stable releases; develop integrates reviewed work. The completed human analytics upgrade is tracked on feature/human-analytics-v2. Feature PRs target develop. Use Conventional Commits (`feat:`, `fix:`, `test:`,
 `docs:`, `chore:`) and English descriptions. Never commit features directly to protected
 branches. Developers cannot bypass required approvals. The leader's explicitly
 configured review-only exception never bypasses CI or other branch safety rules.
@@ -22,7 +21,7 @@ git switch develop
 git pull --ff-only origin develop
 ```
 
-After bootstrap approval and merge, follow [uv setup](development_guide.md). Create
+After selecting the correct development branch, follow [uv setup](development_guide.md). Create
 only your assigned branch. The reserved branches are feature/detection,
 feature/tracking-reid, feature/fashion, feature/pipeline and feature/storage-evaluation.
 

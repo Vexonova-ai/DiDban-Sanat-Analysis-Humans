@@ -21,4 +21,11 @@
 - Follow docs/repository_permissions.md for CODEOWNERS activation and the temporary
   leader-only merge guard. Do not merge the bootstrap PR without explicit leader authorization.
 - Do not implement facial recognition or persistent cross-video identity databases.
+- Keep identities anonymous and scoped to one video; exclude demographic inference.
+- For the human analytics upgrade, follow `docs/UPGRADE_PLAN.md` and record decisions,
+  validation results, limitations, and the next phase in `docs/PROGRESS.md`. Complete
+  only the currently authorized phase and stop at its checkpoint. Use the shared
+  pipeline for dashboard, CLI, and benchmarks; preserve ordered bounded stages.
+- Keep sensitive image retention configurable and preserve source-frame provenance.
+  Distinguish processing throughput, latency, and playback FPS in measurements.
 - Report incomplete functionality and failed validation honestly.
