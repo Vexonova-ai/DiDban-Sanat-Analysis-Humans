@@ -4,6 +4,14 @@ A local, modular computer vision system for detecting people in video, tracking 
 
 Its objectives are ordered video analysis, source-aligned clothing results, practical throughput on local CPU and CUDA hardware, optional visual retention, and transparent reporting of processing costs and model limitations.
 
+## Dashboard demo
+
+![Visual Analysis Mode showing processing metrics and annotated tracks](docs/images/dashboard-demo.jpg)
+
+![Session gallery showing SegFormer overlays, garment coverage, and source-frame details](docs/images/gallery-demo.jpg)
+
+The demo uses a short clip made from the bundled [Ultralytics sample image](https://github.com/ultralytics/ultralytics/blob/main/ultralytics/assets/bus.jpg).
+
 ## Technology stack
 
 | Component | Technology |
