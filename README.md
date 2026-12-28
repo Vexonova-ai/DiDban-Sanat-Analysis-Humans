@@ -2,6 +2,18 @@
 
 A local, modular computer vision system for detecting people in video, tracking anonymous session identities, and analyzing clothing with pretrained models. The project provides a responsive browser dashboard, a standalone OpenCV/console CLI, structured session exports, and reproducible performance benchmarking through one shared Python pipeline.
 
+Its objectives are ordered video analysis, source-aligned clothing results, practical throughput on local CPU and CUDA hardware, optional visual retention, and transparent reporting of processing costs and model limitations.
+
+## Technology stack
+
+| Component | Technology |
+| --- | --- |
+| Runtime and dependency management | Python 3.12, uv, PyTorch 2.9.0, torchvision 0.24.0 |
+| Detection, tracking and appearance | Ultralytics YOLOv8n, ByteTrack via `trackers`, OSNet via torchreid |
+| Human parsing and image processing | Transformers SegFormer B2, OpenCV, NumPy, Pillow |
+| Presentation and export | Local Python HTTP server, HTML/CSS/JavaScript, OpenCV GUI, optional FFmpeg CLI |
+| Tests and linting | pytest, pytest-cov, Ruff |
+
 ## Features
 
 - YOLOv8 person detection with original-frame coordinates and independent crops.
@@ -147,6 +159,16 @@ uv run --no-sync python -m scripts.dashboard --port 8766 --config configs/pipeli
 
 Dashboard flags: `--port`, `--config`, `--output`, `--detector-weights`, `--reid-weights`, `--reid-model`. Defaults are port 8765, `configs/pipeline.yaml`, `outputs/dashboard`, and the default local checkpoints above. Refresh reconnects to an existing session while the server remains running. Ctrl+C stops the local service. See the [dashboard guide](docs/dashboard.md).
 
+### Processing presets
+
+| Preset | Preview default | Retention and video output |
+| --- | --- | --- |
+| Performance Mode | Off (640 px maximum side if enabled) | Structured results only |
+| Visual Analysis Mode | 4 FPS, 960 px maximum side | Selected crops, overlays and final preview; video and mask files disabled |
+| Full Export Mode | 2 FPS, 960 px maximum side | Crops, overlays, masks, final preview and MP4 with automatic encoder selection |
+
+All three presets discard the server upload copy by default. Inference settings are shared, and individual visual/retention settings can be overridden. Confirmed IDs and clothing statistics are per-session observations. Reflected people and fragmented tracks can increase the anonymous ID count. The dashboard identifies garment regions below the 1% presence threshold in the segmentation details.
+
 ## Standalone CLI
 
 Replace `data/authorized-video.mp4` with a video you are authorized to process.
@@ -168,7 +190,7 @@ uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --dev
 uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --no-reid --no-fashion
 ```
 
-Space pauses/resumes live presentation; Q, Esc, window close or Ctrl+C requests cancellation. Headless runs print progress and aggregate stage timings. Annotated output frames carry person/track IDs and masks on their matching source frame. Rendering is performed for the visual outputs that need it. Output playback uses source FPS without audio. CLI exit codes are 0 (completion), 130 (cancellation), 2 (invalid arguments/settings), and 1 (runtime failure).
+Space pauses/resumes live presentation; Q, Esc, window close or Ctrl+C requests cancellation. Headless runs print progress and aggregate stage timings. Annotated output frames carry person/track IDs and masks on their matching source frame. Rendering is performed for the visual outputs that need it. Output playback uses source FPS without audio. CLI exit codes are 0 (completion or requested frame limit), 130 (cancellation), 2 (invalid arguments/settings), and 1 (runtime failure). A premature decoder end fails the session and can preserve a verified partial export. The report distinguishes ambiguous or inaccurate source frame-count metadata.
 
 ### CLI arguments
 
@@ -222,6 +244,38 @@ playback rate. The report records submission latency, finalization, playback
 verification, codec, backend, fallback reasons and file size. See the measured
 [video encoding optimization results](docs/PERFORMANCE_OPTIMIZATION.md).
 
+| Format | Encoder selection and playback |
+| --- | --- |
+| MP4/H.264 | Auto probes `h264_nvenc`, then `libx264`, then compatible OpenCV writers. Explicit `nvenc` requires successful runtime probing. |
+| WebM/VP8 | Auto/software prefer standalone FFmpeg `libvpx` with real-time settings, otherwise probe the OpenCV VP8 writer. |
+| AVI/MJPEG | OpenCV MJPEG writers are the available implementation. Download AVI for local playback when the browser lacks support. |
+
+`software` skips the NVENC candidate. `opencv` restricts selection to OpenCV writers. A selected encoder must pass an actual geometry/FPS probe, and the complete exported frame sequence is verified at finalization. If an encoder fails while writing, the incomplete video is discarded and the session fails. Encoder availability varies by FFmpeg build, GPU and driver.
+
+For acceptance testing with `data/video2.mp4`, use the commands and measurement conditions in [the final acceptance record](docs/PERFORMANCE_OPTIMIZATION.md#phase-5---final-acceptance-and-release-preparation). Keep cold CLI process measurements separate from warm benchmark and dashboard sessions. Preview, display, encoding and output verification have different costs, and the source playback rate is independent of processing throughput.
+
+### Measured performance
+
+On Windows with an RTX 4050 Laptop GPU, the final matrix used 300 frames of the
+same 30 FPS clip, 1280 × 720 video output where enabled, and three warmed trials
+per condition. Values below are medians. Each completed trial processed all 300
+frames with zero skipped or abandoned frames.
+
+| Condition | Processing FPS | Runner end-to-end FPS |
+| --- | ---: | ---: |
+| Headless CUDA, sequential / threaded | 11.52 / 13.30 | 11.41 / 13.16 |
+| Headless CPU, threaded | 0.79 | 0.79 |
+| OpenCV live, CUDA | 29.91 | 29.58 |
+| Dashboard Performance / Visual Analysis / Full Export | 12.19 / 12.44 / 11.80 | 12.07 / 12.21 / 11.07 |
+| WebM VP8 / AVI MJPEG | 12.11 / 12.49 | 11.60 / 11.43 |
+| MP4 software H.264 / NVENC H.264 | 11.53 / 12.34 | 10.97 / 11.63 |
+
+The cache-cold CUDA trial took 29.67 s, including 12.01 s of startup. Warm
+headless CUDA processing varied from 13.10 to 47.02 FPS. Actual output verified
+NVENC availability with the tested FFmpeg 7.1 build. The [acceptance record](docs/PERFORMANCE_OPTIMIZATION.md#phase-5---final-acceptance-and-release-preparation)
+includes individual trials, historical comparisons, latency distributions,
+resource telemetry, encoder timing and playback checks.
+
 ## Runtime configuration
 
 Edit `configs/pipeline.yaml` or supply `--config`. The runner validates supported settings; browser/CLI overrides take precedence where exposed.
@@ -241,6 +295,7 @@ Edit `configs/pipeline.yaml` or supply `--config`. The runner validates supporte
 | `pipeline.preview_max_side`, `preview_fps` | 960, 2.0 | Demand-driven JPEG size and publication rate |
 | `pipeline.resource_sample_interval` | 2.0 | Dashboard resource-monitor sampling interval in seconds |
 | `pipeline.warmup_models` | true | Warm newly initialized inference models before analysis |
+| `pipeline.draw_boxes`, `draw_masks`, `mask_opacity` | true, true, 0.55 | Tracking labels and current-frame garment overlay visibility/opacity |
 | `storage.save_masks`, `save_crops`, `save_overlays`, `save_preview`, `save_video` | true | Default retained artifacts; CLI export defaults independently to off |
 | `storage.video_format`, `storage.video_encoder` | webm, auto | Container and encoder preference |
 | `storage.ffmpeg_path` | null | Optional local standalone FFmpeg executable |
@@ -271,7 +326,7 @@ Coverage is mask area divided by selected crop area. Presence uses the default 1
 
 ```powershell
 uv run --no-sync pytest -q
-uv run --no-sync pytest -q -o addopts=tests/integration
+uv run --no-sync pytest -q -o 'addopts=' tests/integration
 uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
 ```
@@ -284,10 +339,20 @@ $env:REID_WEIGHTS_PATH = (Resolve-Path weights/osnet_x1_0_msmt17.pth).Path
 $env:YOLO_WEIGHTS_PATH = (Resolve-Path weights/yolov8n.pt).Path
 $env:HF_HUB_OFFLINE = '1'
 $env:TRANSFORMERS_OFFLINE = '1'
-uv run --no-sync pytest -q -o addopts=tests/integration/test_pretrained_tracking.pytests/unit/tracking/test_reid_model.py::test_real_osnet_smoke
+uv run --no-sync pytest -q -o 'addopts=' tests/integration/test_pretrained_tracking.py tests/unit/tracking/test_reid_model.py::test_real_osnet_smoke
 ```
 
-The Phase 7 Windows validation passed 551 tests with four opt-in skips in the inference environment, 508 tests with five skips in the lightweight environment, and all four separately executed pretrained cases. CPU/CUDA model video, exports, dashboard cancellation and benchmark checks used generated clips derived from a bundled sample image. Both suites passed the existing 100% `src.core` coverage gate; this coverage concerns the shared core only. See [validation](docs/validation.md) and [upgrade progress](docs/PROGRESS.md) for the actual checks, measurements and limitations.
+The focused commands override the full-suite core coverage gate. Run the full suite before submission. Optional encoder tests require `TEST_FFMPEG_PATH` and, on a compatible NVIDIA system, `TEST_NVENC_FFMPEG_PATH`, each set to the absolute path of a verified standalone FFmpeg executable. See [validation](docs/validation.md) and [upgrade progress](docs/PROGRESS.md) for actual checks, measurements and limitations.
+
+## Screenshots and demo videos
+
+Use authorized sample footage and set image/upload retention according to the demonstration's purpose. For a dashboard screenshot, run Visual Analysis Mode and switch to the Analysis view. Capture the window with Windows Snipping Tool and save it under an ignored directory such as `outputs/demo/`. For a demo video, select Full Export Mode or run the following command using your authorized input and a compatible FFmpeg executable:
+
+```powershell
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --device cuda --export --format mp4 --encoder auto --output-width 1280 --max-frames 300 --output outputs/demo
+```
+
+Open the verified `annotated.mp4` inside the generated session directory. Inspect the playback, annotations, and any sensitive content before sharing. Keep input videos, screenshots, generated exports and model assets out of Git. Share only appropriately authorized and reviewed material through the project's approved channels.
 
 ## Troubleshooting
 
@@ -300,13 +365,13 @@ The Phase 7 Windows validation passed 551 tests with four opt-in skips in the in
 | Dashboard port occupied | Use `--port 8766` and open the printed loopback address. |
 | Preview errors on Windows | The current preview is a bounded in-memory JPEG, eliminating the old `preview-next.jpg` replacement race. Refresh the browser or restart the local service after any failure. A preview encoding failure is reported while analysis continues. |
 | No confirmed people/clothing | Try a longer clip with sufficiently visible people and valid crops; confirmation requires repeated valid tracked observations. Check `fashion.enabled` and model readiness. |
-| Low throughput or high latency | Use CUDA when compatible, lower output width or detector image size, shorten the frame limit, and use the benchmark to identify bottlenecks. First fashion inference may load the model lazily. |
+| Low throughput or high latency | Use CUDA when compatible, select Performance Mode, reduce the preview rate or output width, and use the benchmark to identify bottlenecks. Model warm-up and initialization account for cold-start overhead. |
 | Display unavailable | Use `--headless`; a live CLI requires native OpenCV GUI support. |
 | Output directory already contains files | Use an independent empty session directory or a parent directory through the CLI; the shared runner refuses nonempty session destinations. |
 
 ## Limitations and privacy
 
-This is a local video-analysis research and engineering workspace. Confirmation and appearance association are heuristic; lost tracks can create new anonymous IDs. Real-world accuracy, long-term tracking under occlusion, color quality across lighting and prolonged resource stability require authorized labeled moving-person footage and additional evaluation. The system uses FP32 inference, one clothing result per confirmed identity, constant-rate video assumptions and no preserved audio. Camera capture, periodic clothing refresh and production multi-user serving are outside the current implementation. Queues limit packet counts; actual RAM/VRAM depends on frame/crop sizes and models. Native inference must return for cooperative cancellation; abrupt shutdown or storage failure may leave partial outputs. Hosted CI was not executed in the final validation phase.
+This is a local video-analysis research and engineering workspace. Confirmation and appearance association are heuristic. Reflections can be detected as people, and occlusion or track loss can fragment an identity. Real-world accuracy, long-term tracking under occlusion, color quality across lighting and prolonged resource stability require authorized labeled moving-person footage and additional evaluation. The system uses FP32 inference, one clothing result per confirmed identity, constant-rate video assumptions and no preserved audio. Camera capture, periodic clothing refresh and production multi-user serving are outside the current implementation. Queues limit packet counts; actual RAM/VRAM depends on frame/crop sizes and models. Native inference must return for cooperative cancellation; abrupt shutdown or storage failure may leave partial outputs. Inaccurate container metadata can make decoder EOF ambiguous. Hosted CI was not executed in the final validation phase.
 
 Use authorized footage and private output locations. Keep image retention only as needed through dashboard options or `--metadata-only`. Embeddings are held in memory per session. The project excludes facial recognition, persistent cross-video person identification and demographic inference. The local server uses session/Host/Origin checks and approved artifacts; it is intended for loopback use. Never commit inputs, images, embeddings, weights, credentials, personal paths or generated outputs.
 
@@ -317,7 +382,7 @@ Use authorized footage and private output locations. Keep image retention only a
 3. Run the tests, Ruff lint, and format checks above. Record validation results and limitations. Keep fakes under tests.
 4. Create a feature PR targeting `develop` through the established review and required CI workflow. `main` is the stable branch. Respect the [Git workflow](docs/git_workflow.md) and [repository permissions](docs/repository_permissions.md); avoid direct protected-branch pushes or policy bypasses. Push/merge only with the applicable authorization.
 
-The implementation and all nine upgrade phases are tracked in [UPGRADE_PLAN.md](docs/UPGRADE_PLAN.md) and [PROGRESS.md](docs/PROGRESS.md).
+The original nine upgrade phases and subsequent five performance optimization phases are tracked in [UPGRADE_PLAN.md](docs/UPGRADE_PLAN.md), [PROGRESS.md](docs/PROGRESS.md) and [PERFORMANCE_OPTIMIZATION.md](docs/PERFORMANCE_OPTIMIZATION.md).
 
 ## License
 

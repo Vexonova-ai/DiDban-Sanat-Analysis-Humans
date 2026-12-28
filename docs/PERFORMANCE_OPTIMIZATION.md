@@ -870,3 +870,269 @@ limitations observed on representative clips. Quantitative accuracy, safe
 reflection rejection, severe occlusion recovery, longer-running resource
 measurements, and optional fashion refresh remain open for a future authorized
 phase.
+
+## Phase 5 - Final acceptance and release preparation
+
+### Trial conditions and results
+
+The acceptance matrix ran on Windows with Python 3.12, PyTorch 2.9.0+cu128,
+torchvision 0.24.0+cu128, an RTX 4050 Laptop GPU with 6 GiB VRAM and driver 621.14,
+and the existing portable FFmpeg 7.1 essentials build. Every trial used the first
+300 frames of the authorized 2560 × 1440, 30 FPS clip. Rendered video and live
+display input used a width limit of 1280 (1280 × 720). The browser presets retained
+their distinct preview dimensions, refresh rates and artifact settings. Detection
+size 640, confidence 0.1, FP32, ByteTrack, OSNet, 15 valid observations to confirm,
+SegFormer and FIFO capacity eight were common across conditions. Headless, live
+and encoder comparisons disabled retained images. The CPU runner used the same
+models and frame limit.
+
+There were three warmed trials per condition. A cache-cold 300-frame trial for
+each device included model load and synthetic warm-up before its processing timer,
+and served as the priming run for the same compatible model cache. The CPU
+cache-cold run followed CUDA and reused the Python process. The CUDA matrix used
+forward, reverse and rotated condition order. The browser matrix ran afterward
+with the same warmed CUDA models, alternating preset order. CPU trials followed
+the browser. Each run reset tracking and confirmation state. Detailed profiling
+synchronized CUDA at processing boundaries. Resource sampling requested two-second
+intervals. No inference tests ran alongside the matrix.
+
+The tables report medians across the three trials or the single cold trial.
+Runner end-to-end includes startup and artifact finalization. Browser wall time
+starts at the Run click and includes upload and terminal polling. Frame latency
+runs from decode through completed analysis and includes queue residence and
+synchronous display or encoder backpressure where present. Percentile columns are
+medians of per-trial percentiles. Submission times are host-observed service,
+including possible pipe backpressure. Queue occupancy refers to detection-to-tracking
+(Q1) and tracking-to-output (Q2). CPU and GPU utilization and memory peaks are
+sampled, with Python CPU expressed relative to one core. Host RAM and physical
+VRAM include other applications, display and any resident allocations. GPU usage
+during CPU trials reflects activity on the physical adapter.
+
+| Condition | Individual processing FPS | Median processing FPS | Runner E2E FPS | Startup s | Processing s | Finalize s | Runner wall s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CUDA headless (cache-cold) | 17.09 | 17.09 | 10.11 | 12.01 | 17.55 | 0.11 | 29.67 |
+| CPU headless (cache-cold) | 0.77 | 0.77 | 0.75 | 8.36 | 392.03 | 0.15 | 400.54 |
+| CUDA sequential | 35.85 / 11.52 / 11.41 | 11.52 | 11.41 | 0.10 | 26.03 | 0.14 | 26.28 |
+| CUDA threaded headless | 47.02 / 13.30 / 13.10 | 13.30 | 13.16 | 0.11 | 22.55 | 0.12 | 22.80 |
+| CPU threaded headless | 1.39 / 0.79 / 0.78 | 0.79 | 0.79 | 0.09 | 381.14 | 0.17 | 381.39 |
+| CUDA OpenCV live | 26.72 / 29.91 / 30.05 | 29.91 | 29.58 | 0.05 | 10.03 | 0.05 | 10.14 |
+| Dashboard Performance | 11.96 / 12.19 / 12.33 | 12.19 | 12.07 | 0.10 | 24.62 | 0.13 | 24.85 |
+| Dashboard Visual Analysis | 12.44 / 12.71 / 11.76 | 12.44 | 12.21 | 0.11 | 24.12 | 0.35 | 24.57 |
+| Dashboard Full Export | 11.61 / 12.50 / 11.80 | 11.80 | 11.07 | 0.11 | 25.43 | 1.59 | 27.10 |
+| WebM software VP8 | 14.33 / 11.75 / 12.11 | 12.11 | 11.60 | 0.09 | 24.77 | 1.00 | 25.86 |
+| AVI MJPEG | 12.49 / 13.12 / 11.92 | 12.49 | 11.43 | 0.09 | 24.02 | 2.13 | 26.24 |
+| MP4 software H.264 | 11.49 / 11.53 / 11.91 | 11.53 | 10.97 | 0.08 | 26.02 | 1.26 | 27.35 |
+| MP4 NVENC H.264 | 12.54 / 12.34 / 12.19 | 12.34 | 11.63 | 0.09 | 24.31 | 1.29 | 25.78 |
+
+| Condition | Mean ms | P50 ms | P95 ms | P99 ms | Encode s | Display wait s | Presentation FPS | Browser wall s | Browser E2E FPS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CUDA headless (cache-cold) | 213.54 | 108.83 | 577.53 | 839.95 | 0.00 | 0.00 | — | — | — |
+| CPU headless (cache-cold) | 10396.93 | 12620.23 | 19088.96 | 38179.53 | 0.00 | 0.00 | — | — | — |
+| CUDA sequential | 86.11 | 59.50 | 378.32 | 419.79 | 0.00 | 0.00 | — | — | — |
+| CUDA threaded headless | 282.98 | 195.50 | 687.38 | 940.01 | 0.00 | 0.00 | — | — | — |
+| CPU threaded headless | 10148.31 | 12497.71 | 18646.12 | 35581.84 | 0.00 | 0.00 | — | — | — |
+| CUDA OpenCV live | 560.39 | 576.50 | 675.73 | 768.13 | 0.00 | 7.22 | 30.28 | — | — |
+| Dashboard Performance | 312.40 | 210.88 | 770.60 | 1115.89 | 0.00 | 0.00 | — | 25.33 | 11.85 |
+| Dashboard Visual Analysis | 346.86 | 257.74 | 822.81 | 1264.55 | 0.00 | 0.00 | 1.83 | 25.08 | 11.96 |
+| Dashboard Full Export | 436.22 | 398.90 | 898.45 | 1563.76 | 0.50 | 0.00 | 1.11 | 27.88 | 10.76 |
+| WebM software VP8 | 358.02 | 311.33 | 761.50 | 976.50 | 0.45 | 0.00 | — | — | — |
+| AVI MJPEG | 465.55 | 444.34 | 800.11 | 1191.25 | 6.03 | 0.00 | — | — | — |
+| MP4 software H.264 | 370.17 | 336.88 | 743.89 | 988.78 | 0.54 | 0.00 | — | — | — |
+| MP4 NVENC H.264 | 352.37 | 315.66 | 765.93 | 1041.12 | 0.44 | 0.00 | — | — | — |
+
+| Condition | Q1 mean % | Q2 mean % | Q1 full % | Q2 full % | System CPU avg/peak % | Python CPU avg % | GPU avg/peak % | RSS peak MiB | System RAM peak MiB | VRAM peak MiB | Samples |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CUDA headless (cache-cold) | 22.9 | 1.4 | 0.2 | 1.1 | 31.7/41.9 | 143.5 | 15.1/44.0 | 1901.3 | 14395.4 | 2707.0 | 15.0 |
+| CPU headless (cache-cold) | 73.9 | 0.0 | 59.2 | 0.0 | 28.3/56.5 | 321.9 | 0.3/4.0 | 2954.3 | 14500.4 | 1366.0 | 187.0 |
+| CUDA sequential | — | — | — | — | 26.1/30.3 | 138.8 | 25.4/42.0 | 1856.0 | 13576.6 | 1364.0 | 13.0 |
+| CUDA threaded headless | 24.4 | 1.3 | 0.9 | 1.1 | 29.3/34.1 | 192.9 | 23.8/39.0 | 1906.8 | 13584.6 | 1364.0 | 11.0 |
+| CPU threaded headless | 74.4 | 0.0 | 59.8 | 0.0 | 31.5/51.3 | 324.4 | 0.3/4.0 | 2787.7 | 14618.9 | 1366.0 | 178.0 |
+| CUDA OpenCV live | 82.3 | 89.7 | 57.4 | 72.6 | 34.1/37.9 | 198.4 | 23.8/44.0 | 2140.5 | 13772.1 | 1364.0 | 5.0 |
+| Dashboard Performance | 25.2 | 1.3 | 0.5 | 1.1 | 27.6/32.5 | 173.4 | 22.9/38.0 | 1955.2 | 13963.2 | 1366.0 | 12.0 |
+| Dashboard Visual Analysis | 25.5 | 5.7 | 1.3 | 3.3 | 27.7/33.7 | 190.6 | 23.0/41.0 | 1938.7 | 13873.0 | 1366.0 | 12.0 |
+| Dashboard Full Export | 25.3 | 14.6 | 2.2 | 5.6 | 28.7/34.9 | 192.4 | 22.1/44.0 | 1963.7 | 14240.2 | 1466.0 | 13.0 |
+| WebM software VP8 | 23.0 | 6.8 | 0.9 | 1.0 | 32.3/38.2 | 190.7 | 26.9/100.0 | 1951.0 | 13626.8 | 1364.0 | 13.0 |
+| AVI MJPEG | 24.6 | 21.2 | 1.4 | 3.1 | 30.5/39.9 | 205.0 | 23.0/42.0 | 1949.4 | 13547.7 | 1364.0 | 13.0 |
+| MP4 software H.264 | 21.0 | 8.5 | 0.7 | 1.3 | 32.1/37.6 | 188.6 | 29.5/100.0 | 1941.1 | 13649.1 | 1364.0 | 13.0 |
+| MP4 NVENC H.264 | 22.8 | 7.4 | 0.6 | 1.4 | 31.3/47.2 | 191.6 | 20.6/42.0 | 1953.1 | 13800.1 | 1464.0 | 13.0 |
+
+| Condition | Encoder | File MiB | Setup s | Submission s | Mean submission ms/frame | Close s | Verification s | Verified frames |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Dashboard Full Export | h264_nvenc | 8.21 | 0.37 | 0.50 | 1.65 | 0.16 | 0.89 | 300 |
+| WebM software VP8 | libvpx | 9.05 | 0.16 | 0.45 | 1.50 | 0.02 | 0.82 | 300 |
+| AVI MJPEG | OpenCV MJPG | 39.83 | 0.07 | 6.03 | 20.10 | 0.00 | 1.72 | 300 |
+| MP4 software H.264 | libx264 | 5.91 | 0.19 | 0.54 | 1.80 | 0.26 | 0.82 | 300 |
+| MP4 NVENC H.264 | h264_nvenc | 8.21 | 0.38 | 0.44 | 1.45 | 0.15 | 0.92 | 300 |
+
+Every measured matrix run completed 300 decoded, detected, tracked and processed
+frames with 1,617 resolved observations, six confirmed/analyzed IDs and zero
+abandoned or skipped frames. Output archives passed ZIP CRC checks. All 15 exports
+decoded to 300 frames at 1280 × 720 and 30 FPS. Chrome loaded the three Full Export
+MP4 files successfully. Performance Mode produced no retained images or video.
+Visual Analysis retained source JPEGs, overlays and a final preview. Full Export
+also retained masks and video. Browser cancellation processed 32 of 33 decoded
+frames, abandoned one, and discarded the uploaded copy. A subsequent 50-frame
+run completed with six confirmed IDs. The browser and its loopback server then
+shut down. Actual NVENC output verified hardware support on this GPU/build at
+the tested geometry. MP4 auto selected NVENC on each Full Export trial. Other
+working implementations were FFmpeg libx264 and libvpx, and OpenCV/FFmpeg MJPG.
+
+### Provided baseline versus final measurements
+
+| Historical observation | Baseline FPS | Final comparable mode | Final median processing FPS |
+| --- | ---: | --- | ---: |
+| Dashboard with full export | 2.40 | Full Export, H.264 NVENC | 11.80 |
+| Dashboard with export and retention disabled | 13.90 | Performance, preview disabled | 12.19 |
+| Headless CUDA | 33.54 | Warm threaded CUDA, metadata only | 13.30 |
+| Headless WebM export | 5.81 | Warm threaded CUDA, FFmpeg VP8 | 12.11 |
+| OpenCV live | 14.87 | Warm CUDA, OpenCV live | 29.91 |
+| Sequential benchmark | 26.88 | Warm CUDA sequential, metadata only | 11.52 |
+| Threaded benchmark | 45.41 | Warm CUDA threaded, metadata only | 13.30 |
+
+The historical measurements have partially specified settings and timing
+boundaries. Headless CUDA and WebM historical runs used all 401 frames, whereas
+the matrix uses 300. Full Export now uses a different codec and backend.
+Preview demand, image retention, startup, instrumented timing and host load
+can also differ. These comparisons show observed rates under their respective
+conditions. The matched Phase 1 before-and-after WebM trials above remain the
+direct evidence for a 5.24× processing and 5.09× end-to-end improvement with the
+optimized encoder. Phase 2's matched runs also measured reduced render and JPEG
+work. The Phase 5 CUDA threaded results span 13.10–47.02 FPS. In trials one and two,
+mean CUDA detector service increased from 15.00 to 59.69 ms and mean decode service
+from 6.04 to 14.97 ms with the same configuration. The cause of the runtime variation
+remains open. The 1.15× ratio of the sequential and threaded medians is descriptive
+of this matrix and subject to that variation. It also comes with higher frame
+latency for the warmed threaded median. OpenCV live had deliberate display
+backpressure and ran under faster observed inference conditions. Native display
+presented all 300 frames each time. Export preview presentation FPS and 30 FPS
+encoded playback describe separate rates.
+
+Separate fresh-process CLI smoke runs processed all 401 frames. Headless CUDA
+metadata-only reached 15.73 processing FPS and 10.01 end-to-end FPS (40.05 s).
+Software VP8 export reached 14.31 processing FPS and 9.30 end-to-end FPS
+(43.11 s), with 401 verified frames and an approximately 10.76 MiB output.
+These are single cold CLI runs, outside the warmed matrix.
+### Manual acceptance commands (PowerShell)
+
+Run the following from the repository root in the existing Python 3.12 inference
+environment. Use a trusted local FFmpeg executable with the desired encoders.
+Keep the input and all generated outputs local. For the CUDA checks, ensure the
+environment checker reports CUDA availability and retains the required PyTorch
+and torchvision versions.
+
+```powershell
+$videoPath = 'data/video2.mp4'
+$encoderExe = Read-Host 'Absolute path to the standalone FFmpeg executable'
+$common = @($videoPath, '--device', 'cuda', '--max-frames', '300', '--output-width', '1280', '--output', 'outputs/acceptance-manual')
+$noImages = @('--no-save-masks', '--no-save-crops', '--no-save-overlays', '--no-save-preview')
+uv run --no-sync python scripts/check_environment.py --inference
+uv run --no-sync python -m scripts.check_fashion --device auto --offline --revision 584abc1e1d260e23c0fc627c5217a09b2b461046
+uv run --no-sync python -m scripts.benchmark $videoPath --device cuda --max-frames 300 --output-width 1280 --warmup-frames 60 --repeats 3 --sample-interval 2 --metadata-only --output outputs/acceptance-manual/benchmarks
+uv run --no-sync python -m scripts.benchmark $videoPath --device cpu --max-frames 300 --output-width 1280 --warmup-frames 60 --repeats 3 --sample-interval 2 --metadata-only --output outputs/acceptance-manual/benchmarks
+uv run --no-sync python -m scripts.analyze_video @common --headless --metadata-only
+uv run --no-sync python -m scripts.analyze_video @common --live --metadata-only
+uv run --no-sync python -m scripts.analyze_video @common --export --format webm --encoder software --ffmpeg-path $encoderExe @noImages
+uv run --no-sync python -m scripts.analyze_video @common --export --format avi --encoder software @noImages
+uv run --no-sync python -m scripts.analyze_video @common --export --format mp4 --encoder software --ffmpeg-path $encoderExe @noImages
+# Run explicit NVENC only when the runtime probe succeeds on a supported system.
+uv run --no-sync python -m scripts.analyze_video @common --export --format mp4 --encoder nvenc --ffmpeg-path $encoderExe @noImages
+```
+
+The paired benchmark independently warms each sequential and threaded trial.
+CLI invocations use a new process and therefore include cold initialization.
+To repeat warm encoder comparisons using the standard paired benchmark, retain
+the same width, frame limit, model settings and disabled image retention:
+
+```powershell
+foreach ($format in @('webm', 'avi', 'mp4')) {
+    uv run --no-sync python -m scripts.benchmark $videoPath --device cuda --max-frames 300 --output-width 1280 --warmup-frames 60 --repeats 3 --sample-interval 2 --export --format $format --encoder software --ffmpeg-path $encoderExe @noImages --output outputs/acceptance-manual/benchmarks
+}
+uv run --no-sync python -m scripts.benchmark $videoPath --device cuda --max-frames 300 --output-width 1280 --warmup-frames 60 --repeats 3 --sample-interval 2 --export --format mp4 --encoder nvenc --ffmpeg-path $encoderExe @noImages --output outputs/acceptance-manual/benchmarks
+```
+
+For fresh-clone dashboard acceptance, create a local YAML copy of the pipeline
+configuration with the same encoder executable and start the dashboard:
+
+```powershell
+New-Item -ItemType Directory -Force outputs/acceptance-manual | Out-Null
+uv run --no-sync python -c 'import sys,yaml; from pathlib import Path; config=yaml.safe_load(Path("configs/pipeline.yaml").read_text()); config["storage"]["ffmpeg_path"]=sys.argv[1]; Path("outputs/acceptance-manual/pipeline.yaml").write_text(yaml.safe_dump(config),encoding="utf-8")' $encoderExe
+uv run --no-sync python -m scripts.dashboard --config outputs/acceptance-manual/pipeline.yaml --port 8766 --output outputs/acceptance-manual/dashboard
+```
+
+Open `http://127.0.0.1:8766`. Select the authorized clip, CUDA, width 1280
+and a frame limit of 300. For a cold-start observation, run Performance Mode
+first. Then perform three rounds of Performance, Visual Analysis and Full Export
+Mode, reversing the order in round two. Inspect the terminal metrics; download
+the reports and check the Full Export MP4 playback. Verify that Performance
+Mode creates no image or video artifacts, Visual Analysis shows demand-driven
+previews and appropriate crops, and Full Export includes the verified video.
+Cancel an additional run, check its partial results, then restart a session.
+Shut down the server using Ctrl+C after any active native operation completes.
+
+```powershell
+$env:RUN_PRETRAINED_INTEGRATION = '1'
+$env:YOLO_WEIGHTS_PATH = (Resolve-Path weights/yolov8n.pt).Path
+$env:REID_WEIGHTS_PATH = (Resolve-Path weights/osnet_x1_0_msmt17.pth).Path
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+$env:TEST_FFMPEG_PATH = $encoderExe
+# Set this variable only for an encoder executable with working NVIDIA NVENC.
+$env:TEST_NVENC_FFMPEG_PATH = $encoderExe
+uv run --no-sync pytest -q -rs
+uv run --no-sync pytest -q -o 'addopts=' tests/integration
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+```
+
+Use a separate PowerShell session to test the lightweight environment without the
+opt-in inference environment variables. If the environment has already been
+created with the documented locked lightweight setup:
+
+```powershell
+$env:UV_PROJECT_ENVIRONMENT = '.venv-ci'
+uv run --no-sync pytest -q -rs
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+Remove-Item Env:UV_PROJECT_ENVIRONMENT
+```
+
+### Release handoff
+
+| Check | Local result |
+| --- | --- |
+| Full inference pytest suite, with pretrained and optional encoder tests enabled | 612 passed in 111.63 s. |
+| Integration suite | 59 passed in 81.90 s. |
+| Focused pretrained suite | Four passed in 72.64 s, including CPU and CUDA. |
+| Lightweight pytest suite | 562 passed with eight expected skips in 29.29 s. |
+| Ruff lint and format | Passed in both environments. |
+| Dashboard | Three repeated runs of each preset, verified playback readiness, cancellation/restart and loopback shutdown. |
+| CLI smoke | Full-file headless and WebM, 30-frame CPU and OpenCV live, explicit NVENC and libx264 MP4, ByteTrack-only, legacy MJPEG AVI and an eligible paired benchmark. All session archives passed CRC checks. |
+| Environment | Guarded lock and sync checks passed. Existing inference and lightweight environments were used. |
+
+The focused checks include cases already counted in the full inference suite.
+Both full suites passed the 100% measured shared-core coverage gate. Warnings
+included optional OSNet Cython acceleration and the cached SegFormer processor's
+legacy `reduce_labels` argument. OpenCV VP8 tag warnings appeared in integration
+tests that use the compatibility writer. Playback and integrity checks passed.
+Hosted CI and hardware outside the local test machine remain unverified.
+Setup and model-download commands were checked against the local tooling and
+the guarded sync configuration. The offline SegFormer diagnostic ran against
+the pinned cached weights. Installation and network downloads were unnecessary.
+
+| Local checkpoint | Commit |
+| --- | --- |
+| Completed human analytics upgrade | `aca8224` |
+| Video encoding optimization | `83955c4` |
+| Dashboard preview and inference runtime | `a81f0a6` |
+| Presets and visualization controls | `83bc6b3` |
+| Decoder and model-output validation | `5a3cb13` |
+| Final acceptance and usage | `docs(release): record final acceptance and usage` |
+
+Branch `feature/human-analytics-v2` is locally prepared for a feature PR targeting
+`develop`, subject to project review and required CI. No release was created.
+Raw trial reports, the local automation, screenshots and demo outputs remain in
+ignored `outputs/phase5-acceptance/`. Authorization is required before publishing
+footage or artifacts. Remaining issues are runtime variability, false positives
+on reflections, identity fragmentation under occlusion, labeled model accuracy,
+and long-duration resource qualification. Optional periodic clothing refresh
+remains deferred. The measured export workload can fall below real-time speed.

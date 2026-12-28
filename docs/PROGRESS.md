@@ -1461,3 +1461,38 @@ from Git.
 Phase 4 is complete. The local Conventional Commit uses the subject
 `fix(pipeline): handle premature decoder termination and validate outputs`.
 Await authorization for any subsequent phase.
+
+## Performance optimization Phase 5 - Final acceptance and release preparation
+
+- Measured 33 warmed and two cache-cold trials on the same 300-frame prefix of
+  the authorized clip. The warmed matrix covers CUDA sequential/threaded, CPU
+  threaded, native live display, all three dashboard presets, WebM, AVI and
+  both MP4 encoders. All 35 trials completed with zero skipped or abandoned
+  frames, 1,617 resolved observations and six confirmed/analyzed session IDs.
+- Warm median processing FPS was 11.52 sequential CUDA, 13.30 threaded CUDA,
+  0.79 threaded CPU and 29.91 native live. Dashboard medians were 12.19,
+  12.44 and 11.80 FPS across the three presets. Warm CUDA headless varied from
+  13.10 to 47.02 FPS. Earlier matched WebM encoding trials remain the evidence
+  for the 5.24× processing improvement. The supplied historical observations
+  and their workload limitations are recorded alongside the final numbers.
+- Verified all 15 matrix exports at 1280 × 720, 30 FPS and 300 frames. FFmpeg 7.1
+  successfully encoded H.264 on the RTX 4050 Laptop GPU using NVENC. Software
+  H.264, VP8 and MJPEG also passed. All nine browser sessions passed archive
+  and retention checks. A browser cancellation recorded 32 processed and one
+  abandoned decoded frame, followed by a successful 50-frame restart.
+- Local inference suite passed 612 tests, integration passed 59, and the
+  separate pretrained check passed all four cases. Lightweight validation
+  passed 562 with eight expected skips. Both full suites passed the 100%
+  shared-core coverage gate. Ruff lint and formatting passed in both environments.
+  The full suite includes encoder integrity, cancellation and shutdown checks.
+- Updated the README with the technology stack, preset/encoder behavior,
+  measured performance and authorized demo workflow. Corrected the focused
+  pytest command syntax. The [final acceptance record](PERFORMANCE_OPTIMIZATION.md#phase-5---final-acceptance-and-release-preparation)
+  includes the full measurements, exact PowerShell commands and PR handoff.
+
+Release review still needs hosted CI and project approval. Throughput variability,
+unlabeled accuracy, reflections, occlusion fragmentation and extended resource
+qualification remain open. No release or remote repository action was taken.
+The final local checkpoint follows Phase 4 commit `5a3cb13` and uses the subject
+`docs(release): record final acceptance and usage`. Local reports and screenshots
+remain in ignored `outputs/phase5-acceptance/`.
