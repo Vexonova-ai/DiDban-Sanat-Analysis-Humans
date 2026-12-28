@@ -57,6 +57,21 @@ class FashionModel(IFashionModel):
         self.mask_extractor = MaskExtractor()
         self.attribute_extractor = attributes if attributes is not None else AttributeExtractor()
 
+    def warmup(self) -> None:
+        """Initialize the model and run a synthetic crop without session state."""
+        image = np.full((256, 128, 3), 127, dtype=np.uint8)
+        self.predict(ConfirmedPerson(0, 0, 0.0, 1, (0, 0, 128, 256), image))
+
+    def runtime_info(self) -> dict:
+        """Describe actual parameters and preprocessing when initialized."""
+        parameters = getattr(self.model, "parameters", None)
+        parameter = next(parameters(), None) if callable(parameters) else None
+        return {
+            "device": str(parameter.device) if parameter is not None else None,
+            "dtype": str(parameter.dtype) if parameter is not None else None,
+            "processor": type(self.processor).__name__ if self._prepared else None,
+        }
+
     @staticmethod
     def _validate_image(image: np.ndarray) -> None:
         """Validate a source person crop before inference."""
@@ -140,7 +155,10 @@ class FashionModel(IFashionModel):
                     options["revision"] = self.revision
                 if self.local_files_only:
                     options["local_files_only"] = True
-                processor = AutoImageProcessor.from_pretrained(self.model_id, **options)
+                # Preserve the qualified slow preprocessing behavior explicitly.
+                processor = AutoImageProcessor.from_pretrained(
+                    self.model_id, use_fast=False, **options
+                )
                 model = AutoModelForSemanticSegmentation.from_pretrained(self.model_id, **options)
             else:
                 model = self._provided_model

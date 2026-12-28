@@ -59,10 +59,47 @@ def test_pending_limit_and_crop_ownership() -> None:
     source = observation(0)
     buffer.update(source)
     source.crop[:] = 0
-    assert buffer._pending[0][0].crop.any()
+    assert buffer._pending[0].best.crop.any()
     buffer.update(observation(1, 1))
     assert set(buffer._pending) == {1}
     assert buffer.update(observation(2, 0)) is None
+
+
+def test_incremental_best_crop_matches_selector_and_scores_each_distinct_frame_once():
+    class CountingSelector(QualitySelector):
+        def __init__(self):
+            super().__init__()
+            self.scored = []
+
+        def score(self, person):
+            self.scored.append(person.frame_id)
+            return super().score(person)
+
+    observations = [observation(frame) for frame in range(0, 30, 2)]
+    expected = QualitySelector().select(observations)
+    selector = CountingSelector()
+    buffer = PersonBuffer(selector)
+    for person in observations[:-1]:
+        assert buffer.update(person) is None
+        assert buffer.update(person) is None
+        pending = buffer._pending[person.person_id]
+        assert not np.shares_memory(pending.best.crop, person.crop)
+    result = buffer.update(observations[-1])
+    assert result.frame_id == expected.frame_id
+    assert result.timestamp == expected.timestamp and result.bbox == expected.bbox
+    np.testing.assert_array_equal(result.image, expected.crop)
+    assert selector.scored == [person.frame_id for person in observations]
+
+
+def test_equal_quality_retains_earliest_owned_crop():
+    first = observation(0)
+    second = replace(first, frame_id=1, timestamp=1 / 30, crop=first.crop.copy())
+    buffer = PersonBuffer(required=2)
+    assert buffer.update(first) is None
+    first.crop[:] = 0
+    result = buffer.update(second)
+    assert result.frame_id == 0
+    np.testing.assert_array_equal(result.image, second.crop)
 
 
 def test_invalid_crops_never_count_and_order_is_checked() -> None:

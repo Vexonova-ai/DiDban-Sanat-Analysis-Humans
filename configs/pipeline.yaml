@@ -7,15 +7,38 @@ detection:
 tracking:
   algorithm: bytetrack
   reid_model: osnet_x1_0
+  use_reid: true
+  reid_refresh_frames: 15
 buffer:
   confirmation_frames: 15
+  ttl_seconds: 30.0
+  max_pending: 256
+  min_crop_pixels: 64
+  min_sharpness: 0.0
 fashion:
   model: mattmdjaga/segformer_b2_clothes
   device: auto
+  enabled: true
 pipeline:
   workers: 3
   queue_size: 8
+  execution_mode: threaded
+  preview_max_side: 960
+  preview_fps: 2.0
+  resource_sample_interval: 2.0
+  warmup_models: true
+  draw_boxes: true
+  draw_masks: true
+  mask_opacity: 0.55
 storage:
   output_dir: outputs/
   save_masks: true
   save_json: true
+  save_crops: true
+  save_overlays: true
+  save_preview: true
+  save_video: true
+  video_format: webm
+  video_encoder: auto
+  ffmpeg_path: null
+  retain_uploads: true

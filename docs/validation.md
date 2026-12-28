@@ -1,4 +1,10 @@
-# Phase 0 validation record
+# Validation record
+
+## Current upgrade validation
+
+Phase 7 completed 551 tests with 4 opt-in skips in the Windows inference environment and 508 tests with 5 skips in the lightweight environment. All four opt-in pretrained cases passed independently, including CPU and CUDA sample-video processing. Ruff passed in both environments. Dashboard HTTP, CLI outputs and benchmark reports were checked with real local models. See [Phase 7 results](PROGRESS.md#phase-7-checkpoint---testing-and-integration) for exact commands, measurements and limitations. Labeled moving-person accuracy and long-duration performance remain unverified.
+
+## Historical Phase 0 baseline
 
 Initial validation performed on 2026-11-28. This measures infrastructure only.
 

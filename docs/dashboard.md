@@ -1,4 +1,4 @@
-# Video testing dashboard
+# Human analytics dashboard
 
 The dashboard runs locally at http://127.0.0.1:8765. It combines the existing modules
 without changing shared data contracts. One background analysis runs at a time;
@@ -16,18 +16,101 @@ Open the printed local URL. Keep the terminal running. Stop it with Ctrl+C.
 The Windows `start_dashboard.cmd` launcher runs the same command.
 Use `--port 8766` if the default port is occupied; open the newly printed URL.
 
-1. Check that all four model-readiness indicators say READY.
+1. Check that all enabled model-readiness indicators say READY. Explicitly disabled
+   optional stages are marked OFF.
 2. Choose or drop a video, up to 512 MB. MP4 is recommended for the original browser
    preview; AVI/MOV/MKV support depends on installed browser and decoder codecs.
-3. Start with 300 frames and Auto compute. Auto selects CUDA when available.
+3. Select a processing preset and start with 300 frames and Auto compute.
+   Auto selects CUDA when available.
 4. Select Run analysis. Inspect live progress, anonymous session IDs and confirmations.
-5. Compare Original and Analysis. Completed annotated video is browser-playable WebM.
-   Review clothing crops and use Download results for a ZIP archive.
+5. Compare Original and Analysis. The latest annotated preview is available during
+   processing, and retained WebM or compatible H.264 MP4 output supports playback when processing completes.
+   Review anonymous confirmation cards, garment prevalence and dominant color counts.
+6. Open Preview, export and image retention to control whether video, crops, overlays, masks,
+   final preview and source upload are retained. The session export panel provides
+   individual JSON/CSV files, the annotated video when enabled, and the complete ZIP.
+
+## Processing presets
+
+The browser starts in Performance Mode. The server exposes the preset settings
+through its health response and applies the selected preset before individual run
+overrides. Changing individual controls selects Custom settings. Device, frame
+limit and output width remain independently configurable.
+
+| Setting | Performance Mode | Visual Analysis Mode | Full Export Mode |
+| --- | --- | --- | --- |
+| Annotated video | Off | Off | MP4, automatic encoder selection |
+| Live preview | Off, optional 640 px preview | 960 px, up to 4 FPS | 960 px, up to 2 FPS |
+| Source crops / segmentation overlays | Off | On | On |
+| Garment masks | Off | Off | On |
+| Final preview | Off | On | On |
+| Uploaded video retention | Off | Off | Off |
+| Structured metadata | Available | Available | Available |
+
+Performance Mode avoids visual work unless the user enables an output.
+Visual Analysis Mode provides annotated previews and selected-crop gallery
+images for authorized local demonstrations. Full Export Mode adds synchronous
+video submission, file verification and optional retained images, which can
+increase processing time and disk usage. Choose WebM, AVI or MP4 and the
+automatic, software, OpenCV or explicit NVENC encoder as appropriate.
+Explicit NVENC requires MP4 and a compatible standalone FFmpeg executable.
+Configure its path using `storage.ffmpeg_path`; auto selection probes runtime
+availability. The configured FP32 inference behavior and model settings
+are shared across presets.
+
+The individual retention switches apply independently. Structured metadata
+is always committed, and the JSON/CSV reports and ZIP can be downloaded
+as needed. Preview frequency and size affect JPEG work independently of
+the video output width. A zero preview rate disables live preview.
+
+## Reading the visualization and metrics
+
+Teal boxes and C identify confirmed anonymous session IDs. Amber boxes and
+P identify pending IDs. Labels display both the anonymous ID (ID) and tracker ID (T).
+The box and current-frame mask switches affect annotated video and preview
+rendering. Mask opacity controls both frame overlays and retained
+segmentation crop images. Retaining those crop images is independent of
+the frame overlay switches. The class colors are stable across frames,
+gallery overlays and the segmentation class legend. Garment color swatches
+represent the estimated dominant clothing color, independently of class
+overlay colors.
+
+Current-frame masks appear only when the selected garment observation
+matches that frame and tracked crop. Historical selected crops remain in
+the gallery with their source frame, timestamp and confirmation frame.
+Cards retained without images display metadata and garment badges.
+On completion with visual retention disabled, the Analysis view provides
+session counts and a direct results download.
+
+- Active tracks and pending IDs describe resolved tracks in the latest
+  processed frame, or the last processed frame after completion. Confirmed
+  IDs are cumulative within one session, and analyzed identities count
+  completed clothing results. Reflections and fragmented tracks can create
+  additional session IDs, so these counts cannot establish unique physical people.
+- Source FPS and output playback FPS describe media rates. Processing FPS
+  counts completed analysis frames over processing wall time.
+- Preview display FPS measures unique loaded JPEG updates in the visible
+  browser analysis view over their observed time span. It is unavailable
+  until at least two previews load. It is independent of video playback.
+- Encoder submission FPS is the reciprocal of measured mean submission
+  time. It describes the writer service rate, including possible pipe
+  backpressure, and can exceed analysis FPS or actual internal codec
+  throughput. The terminal report identifies the selected encoder and
+  verified video playback FPS.
+- Frame latency includes pipeline queue waits. Processing time excludes
+  setup and final artifact verification. Total runner wall time includes
+  setup, processing and finalization, with model warm-up reported separately
+  in the terminal runtime profile.
+
+The existing status polling and resource sample intervals are retained.
+The UI requires no additional metrics requests.
 
 Stopping is cooperative: the current model operation finishes before processing
 stops. A cancelled run provides partial video and records when any frames completed.
 Errors appear explicitly; no synthetic inference is substituted for missing models.
 Refresh reconnects to the current job while the same server remains running.
+The original browser-local video must be selected again after a page refresh.
+The upload itself can also be cancelled while the file is in transit.
 
 ## First-time inference setup
 
@@ -75,17 +158,84 @@ All weights remain outside Git.
   startup can be slower than subsequent frame processing.
 - The first `max_frames` decoded frames are processed. Constant-rate video is assumed.
   Detection, tracking and fashion/storage overlap in three threads with two bounded
-  eight-packet queues. Live cameras, audio preservation and cross-video galleries
+  eight-packet queues by default. Live cameras, audio preservation and cross-video galleries
   are not part of this test dashboard.
+
+## Runtime configuration
+
+The dashboard loads `configs/pipeline.yaml` at startup. To use another configuration,
+pass `--config` followed by its path, then restart the dashboard after any changes.
+The validated `RunOptions` object is also available to programmatic `VideoRunner` callers.
+Browser controls initially reflect the loaded configuration and can override the frame
+limit, requested device, annotated output width, video export and image/upload retention
+for a run. Other stage settings come from the loaded configuration.
+
+| YAML setting | Default | Effect |
+| --- | --- | --- |
+| `detection.image_size` / `detection.confidence` | `640` / `0.1` | YOLO inference size and person detection threshold. |
+| `detection.device` / `fashion.device` | `auto` / `auto` | Initial shared device request. Explicit CPU and CUDA choices must agree. Auto resolves to CUDA when available, otherwise CPU. |
+| `tracking.use_reid` | `true` | OSNet appearance association. Set `false` for explicit ByteTrack-only session IDs when appearance matching is unavailable or unnecessary. |
+| `tracking.reid_refresh_frames` | `15` | Interval between appearance-gallery refresh attempts for known tracks. New tracks still require an initial valid embedding when ReID is enabled. |
+| `buffer.confirmation_frames` | `15` | Number of distinct valid observations required per anonymous person. |
+| `buffer.ttl_seconds` / `buffer.max_pending` | `30.0` / `256` | Incomplete observation expiry and pending-person capacity. |
+| `buffer.min_crop_pixels` / `buffer.min_sharpness` | `64` / `0.0` | Quality eligibility thresholds. |
+| `fashion.enabled` | `true` | One fashion inference per confirmed identity; `false` disables clothing inference while leaving tracking and confirmation active. |
+| `pipeline.queue_size` | `8` | Maximum packets per FIFO in threaded mode. |
+| `pipeline.execution_mode` | `threaded` | Three overlapping stages or the same stages executed sequentially for comparison and diagnosis. |
+| `pipeline.preview_max_side` / `pipeline.preview_fps` | `960` / `2.0` | Longest preview side and maximum JPEG publication rate, independently configurable from export size and source FPS. A rate of zero disables live preview. |
+| `pipeline.resource_sample_interval` | `2.0` | Dashboard host/GPU sample interval in seconds. |
+| `pipeline.warmup_models` | `true` | Prepare a newly loaded compatible inference runtime with artificial inputs before processing frames. |
+| `storage.save_masks`, `save_crops`, `save_overlays`, `save_preview`, `save_video` | `true` | Independent retention switches for images and annotated video. |
+| `storage.video_format` / `storage.video_encoder` | `webm` / `auto` | Annotated video container and encoder preference. Set MP4 for runtime NVENC selection when supported. |
+| `storage.ffmpeg_path` | `null` | Optional standalone FFmpeg executable path, discovered on PATH by default. |
+| `storage.retain_uploads` | `true` | Keep server-generated uploaded videos for repeated runs; false discards them after each job and on orderly shutdown. |
+
+The local model filenames and OSNet architecture remain selectable using the existing
+dashboard command-line flags. The SegFormer checkpoint remains pinned to the documented
+revision. Image retention switches are active; model-name and output directory entries
+remain reference values, with checkpoint and output paths selected by launcher flags.
+Current processing uses FP32 model inference; FP16 is not enabled.
 
 ## Local artifacts and access
 
 Uploads are stored under `outputs/dashboard/uploads`. Each run receives an independent
-directory under `outputs/dashboard` containing annotated.webm, report.json, preview
-images, selected clothing crop overlays, masks, JSONL records and results.zip.
+directory under `outputs/dashboard` containing report.json, persons.json, persons.csv,
+categories.csv, aggregates.csv, JSONL records, results.zip and enabled image/video
+artifacts. See [storage and retention details](storage.md).
 The archive excludes the original uploaded video. These are local private artifacts,
-ignored by Git. They are retained until you remove them; stop analysis before cleaning
-up a run or its upload. Model embeddings are never written to disk.
+ignored by Git. Enabled artifact types are retained until you remove them. Stop analysis
+before cleaning an active session. Model embeddings are never written to disk.
+
+Live preview uses a latest-only JPEG held in memory (960 pixels on the longest side
+by default and at most 2 MiB of encoded data). Preview size and publication rate are
+configurable in the existing analysis controls. The dashboard serves it through the existing authenticated
+`preview.jpg` artifact URL. Status includes `preview_frame`, the zero-based source frame
+of the last successful preview. The browser requests a new image only when that frame
+changes. A slow HTTP reader retains its immutable image while processing continues.
+If encoding fails, progress displays a warning and the previous preview remains available.
+The request uses the reported version, then reads the actual source frame from
+`X-Preview-Frame`. The browser makes at most one preview request at a time and skips
+preview downloads while viewing the original or when the tab is hidden. A visible
+analysis view renews a three-second preview-interest lease with `preview=1` on
+status requests. The backend renders and encodes a live preview only when that
+lease is active and the configured wall-clock publication interval has elapsed.
+A hidden or disconnected viewer stops renewing its lease and preview work ceases
+when the lease expires. All analysis frames continue through the ordered pipeline.
+Status polling occurs every 500 ms during visible processing, or at the shorter
+configured preview interval above 2 FPS, every 2.5 seconds in a hidden tab, and
+stops on terminal states. The incremental `gallery_from` query returns only new gallery
+records plus the current status. Refresh starts at offset zero. The original full status
+response remains available without the query.
+
+With `save_preview: true`, the preview remains available after completion, cancellation or failure until a new job
+starts or the service exits. Earlier jobs have their own results and exports; their live
+preview URLs return 404 after eviction. For completed runs and runs cancelled after
+processing frames, the archive includes the final processed frame's JPEG when encoding
+succeeds, even with live preview disabled. With `save_preview: false`, live publication remains available during
+processing, then the in-memory snapshot is released and no JPEG is archived.
+The report records the last sampled source frame, publication/skip counts and whether it was saved. No standalone JPEG is written
+for live preview publication. This avoids the Windows sharing violation that previously
+occurred when replacing an open `preview.jpg` during an HTTP response.
 
 The HTTP server binds only to 127.0.0.1, checks the Host and Origin, uses a same-site
 session cookie, limits uploads, and serves only approved artifact names. It is a
@@ -107,18 +257,51 @@ downloaded an archive containing a playable annotated video and report. This che
 the UI and execution path, not real people-video accuracy. OpenCV logs a harmless
 VP80 tag fallback while successfully writing and decoding WebM on the tested setup.
 
+Phase 6 validation on 2026-12-20 used isolated Microsoft Edge at desktop and mobile
+widths. A 120-frame synthetic shape run on the real CUDA runtime completed at 25.94
+processing FPS with 49.18 ms mean frame latency. Refresh restored the running job,
+the ZIP and individual exports were available, and a subsequent run was cancelled.
+A separate test-only synthetic inference run verified the populated gallery, image
+toggle and clothing charts. The full suite passed 545 tests with two opt-in tests
+skipped; see [PROGRESS.md](PROGRESS.md) for all measurements and limitations.
+
 ## Threading and performance
+
+The dashboard reports source and output playback FPS separately from processing throughput.
+Its mean and latest frame latency measure successful source decoding through completion,
+including bounded-queue waits. Each stage reports host-observed mean call time in
+milliseconds. Dashboard timings avoid per-operation CUDA synchronization to preserve
+normal execution overlap. For synchronized timing, percentile distributions and controlled
+comparisons, use the separate benchmark command.
+
+Queue depth and peak depth are recorded at data-packet mutations. A zero queue depth
+can mean steady processing; sequential runs have no transport queues. CPU and RAM
+samples use optional psutil, and physical GPU load and VRAM use local nvidia-smi when
+available. Process CPU is expressed relative to one core and may exceed 100 percent.
+Unavailable readings are displayed as a dash. Resource readings describe the host or
+physical device as labeled and are sampled independently of inference. The retained
+report includes the final stage and latency telemetry when dashboard profiling is active.
+
+The gallery loads each confirmed identity once, including metadata-only confirmations
+when clothing inference is disabled. Clothing prevalence and approximate color counts
+use the source-aligned session aggregates. The gallery preserves selected and
+confirmation frame numbers and only fetches retained images.
 
 The HTTP job thread handles fashion inference, rendering and storage. Two dedicated
 workers handle detection/decoding and tracking/ReID. Ordered bounded queues apply
-backpressure; no frames are dropped. Queue limits bound packet counts, not bytes.
-Models are private to their stage. Tracker and identity state reset after every run.
-Cancellation and failures stop queue waits and join producers before releasing state.
+backpressure; a normal completed run processes each decoded frame once. Queue limits
+bound packet counts, and each incomplete person retains one best crop. Cancellation
+stops queue waits, joins started producers and releases abandoned packet references
+before resetting session state. An in-progress native operation must return before its
+worker can finish. Failed worker operations, including reader cleanup, propagate to the job.
+The optional sequential mode uses the same stage functions without intermediate queues.
 
 Threads overlap native inference and I/O, but a shared GPU can remain the bottleneck.
-They do not guarantee real-time speed. Inference models are reused for subsequent runs on the same device, while tracker,
-gallery and buffer state remain independent. Switching device reloads the models. The
-first clothing confirmation after loading includes lazy SegFormer initialization. Processing FPS includes
+They do not guarantee real-time speed. Inference models are reused for subsequent runs
+with the same resolved device and compatible model settings, while tracker, gallery
+and buffer state remain independent. Changing the resolved device or model settings
+reloads the models. The first clothing confirmation after loading includes lazy
+SegFormer initialization. Processing FPS includes
 that lazy load but excludes the initial detector and ReID setup. Use CUDA and compare
 identical clips/frame limits when measuring performance. Small or occluded people
 can still produce missed detections or unstable identities; threading does not fix
@@ -129,14 +312,21 @@ cost on high-resolution inputs. Select Original resolution to preserve output si
 or 640 pixels for a quick preview. This changes only the rendered video, not detection,
 tracking, selected clothing crops or stored masks. No upscaling is performed.
 Reports include per-stage elapsed seconds (overlapping, not additive wall time) and
-the output width limit for reproducible comparisons.
+the effective run options for reproducible comparisons. `decoded_frames` counts frames
+successfully read, `detected_frames` and `tracked_frames` count completed stage calls,
+and `frames` counts processed annotated frames (written to video when export is enabled).
+`abandoned_frames` is decoded minus processed frames, which can be nonzero after
+cancellation. `skipped_frames` is zero in
+the current architecture; detection and tracker advancement occur for each input frame.
 
 ## Inspecting missing body or clothing regions
 
 The card list now includes every predicted foreground category, including regions
 below the attribute extractor's 1% crop-area presence threshold. Previously those
 small regions were hidden in the list even when their masks existed (for example,
-shoes). Coverage is not model confidence. Attribute flags and stored masks retain
+shoes). The segmentation details label below-threshold garment predictions explicitly,
+including those close to 1% that would round up for display. Coverage is crop area.
+Attribute flags and stored masks retain
 their existing semantics. Overlay colors are stable by category across people;
 colored chip borders provide a legend. Use Show original crop to compare segmentation
 with the actual selected source image.

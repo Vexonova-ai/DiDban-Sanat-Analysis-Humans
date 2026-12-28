@@ -3,22 +3,87 @@
 Create one MaskStorage(root, session_id=None) per video session. A generated UUID is
 used by default; existing session directories are rejected rather than overwritten.
 Pass the same root and instance to DataStorage(root, mask_storage). Each save accepts
-FashionResult, writes Boolean masks as single-channel 0/255 PNGs, and appends JSONL
+FashionResult, writes Boolean masks as single-channel 0/255 PNGs by default, and appends JSONL
 with session, person_id, frame_id, attributes and relative paths. Labels are hashed
 for filenames, so arbitrary category names cannot traverse directories. Duplicate
-person/frame results are rejected. No source image, crop or embedding is persisted.
+person/frame results are rejected. The low-level `save(result)` call persists metadata
+and masks. The shared runner uses `save_person` to validate the confirmed source crop,
+frame, timestamp, bbox and disjoint mask dimensions; source and overlay JPEGs are
+optional. Embeddings are held in session memory only.
 
 Use a private, trusted output directory (not shared with untrusted writers). One
 repository instance owns a session; concurrent processes are unsupported. Writes are
-serialized within that instance. This is not a transactional database: power failure
-or a failed JSON append can leave unreferenced masks or a partial final JSONL line.
-Inspect/recover such sessions explicitly; do not silently retry duplicate results.
-Retention and consent decisions remain the caller's responsibility.
+serialized within that instance. On ordinary write errors, the repository truncates
+an incomplete JSONL append and removes the newly reserved masks and images, preserving
+earlier records. Structured export failures remove newly created incomplete exports;
+the ZIP is published after successful finalization. Power loss or a filesystem failure
+during rollback can still leave incomplete artifacts, so inspect failed sessions.
 
 VideoRenderer.render accepts FrameData, a list of same-frame TrackedPerson objects,
 and optionally a list of same-frame FashionResult objects. It copies the image and
 requires exact crop dimensions and valid original-frame bounds. It does not infer
-motion or transfer selected masks onto other frames. It does not encode output video.
+motion or transfer selected masks onto other frames. Category colors match the crop
+overlay and its legend in metadata. It does not encode output video.
+
+## Structured session outputs
+
+Every run that reaches processing uses a unique anonymous `session_id`. Person IDs
+are meaningful only inside that session. The session directory contains:
+
+| File | Contents |
+| --- | --- |
+| `persons.json` | Versioned metadata for all observed anonymous IDs, including unconfirmed and fashion-disabled people, state, processed frame count, confirmation source metadata, associated fashion observation and aggregates. |
+| `persons.csv` | One row per observed person with first/last frame and timestamp, observation count, track IDs, selected source bbox/frame/time, confirmation frame, analysis flag and retained crop/overlay references. |
+| `categories.csv` | One row per predicted category on an analyzed person, joined by session/person/source frame. Includes garment flag, pixel count, coverage, presence, approximate garment color and optional mask path. |
+| `aggregates.csv` | Category, category/color, garment-color and distinct-person/color counts with explicit denominators and ratios. |
+| `records/results.jsonl` | Existing per-fashion-result records with flat attributes and PNG paths, plus actual `session_id`, selected source crop geometry/time, confirmation trigger, categories, palette and optional JPEG paths. The original `session` field identifies the mask folder. |
+| `report.json` / `results.zip` | Processing statistics, gallery records/aggregates, export filenames and packaged session artifacts after completion or cooperative cancellation. |
+
+Coverage is mask pixels divided by original selected crop area. The `present` flag
+uses the extractor's coverage threshold (default 1%). Category aggregates count each
+analyzed identity at most once per predicted garment/accessory label; prevalence uses
+all analyzed people, including all-background results. Mean coverage uses present
+people only. Below-threshold predictions remain in category records and their present
+count is zero. Category/color counts use present people for that garment, overall
+garment-color counts use all present person/category observations, and person-color
+counts deduplicate a color within each analyzed person. Unknown colors have an explicit
+bucket. Body categories retain masks and coverage but are excluded from garment totals.
+Unconfirmed or fashion-disabled people are recorded with null analysis; they are outside
+the analyzed-person denominator. These are model predictions and appearance heuristics.
+
+The selected source frame and timestamp can precede the confirmation trigger frame.
+Historical fashion observations keep their selected bbox and crop dimensions; masks
+are applied to video only when the source frame and the current tracked bbox match.
+One fashion result per confirmed anonymous identity remains the default policy.
+
+## Retention controls
+
+Existing default image retention is preserved. Use `--metadata-only` in the standalone
+CLI to omit retained PNG masks, source crops, overlays, preview JPEG, and annotated
+video; or choose `--no-save-masks`, `--no-save-crops`, `--no-save-overlays`,
+`--no-save-preview` and `--no-export` independently. Corresponding YAML settings
+are `storage.save_masks`, `save_crops`, `save_overlays`, `save_preview` and `save_video`.
+Structured metadata always remains available; omitted image paths are null or absent
+from the legacy paths mapping. Live previews remain bounded in memory during processing
+and are released at session end if `save_preview` is false. A headless run without
+a preview consumer skips preview JPEG encoding when retention is disabled. CLI input
+files are never deleted or copied into session outputs. Set `storage.retain_uploads: false` in a dashboard
+configuration to discard server-generated uploads when jobs stop, and unused registered
+uploads on orderly server shutdown. The user's original local video remains untouched.
+The results archive excludes uploaded input. Keep all retained artifacts private.
+
+Cooperative cancellation finalizes the completed portion of the session. A processing
+failure preserves already committed records and attempts to export metadata marked
+`failed` with the processed-frame count; tracking observations delivered before an
+error can include a frame whose processing did not finish. An incomplete archive is
+removed. A failed runtime job remains explicitly failed.
+
+Annotated video selection uses `storage.video_format`, `storage.video_encoder` and
+`storage.ffmpeg_path`. The output is finalized and verified at its source playback
+rate and submitted frame count before the annotated artifact is published. An
+encoding or playback-verification failure removes the incomplete video. The report
+records the codec, backend, hardware status, encoder timing, file size and verified
+frame count. Completed video is stored in the ZIP without redundant deflation.
 
 Evaluator.evaluate accepts frame-record dictionaries with session, frame_id,
 elapsed_seconds, optional stage_seconds, identities and masks. identities maps a
@@ -47,7 +112,6 @@ precision metric. Reports include sample counts and limitations. Without ground 
 quality metrics are unavailable rather than fabricated. No automatic association,
 tracking, neural inference, or full application pipeline is implemented here.
 
-Run `uv run --no-sync pytest tests/unit/storage -v`. Tests round-trip real PNG and
+Run `uv run --no-sync pytest -o addopts= tests/unit/storage -v`. Tests round-trip real PNG and
 JSONL files and exchange synthetic contracts through rendering/storage/evaluation.
-Full application evaluation on authorized manually labeled video remains pending the
-other engineering modules and their integration.
+Phase 7 verified real-model session exports; labeled moving-person accuracy remains unverified.

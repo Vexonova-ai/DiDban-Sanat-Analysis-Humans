@@ -6,38 +6,108 @@ import json
 import mimetypes
 import re
 import secrets
+from dataclasses import asdict, replace
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Lock, Thread
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
-from src.pipeline.video_runner import FASHION_MODEL, FASHION_REVISION, ModelPaths, RunOptions
+from src.pipeline.preview import PreviewFrame, PreviewStore
+from src.pipeline.profiling import RunProfiler
+from src.pipeline.resources import ResourceSampler
+from src.pipeline.video_runner import (
+    ModelPaths,
+    RunOptions,
+    VideoRunner,
+    failure_termination_reason,
+)
 
 MAX_UPLOAD = 512 * 1024 * 1024
 STATIC = Path(__file__).with_name("dashboard.html")
+RUN_FIELDS = (
+    "max_frames",
+    "device",
+    "output_width",
+    "export_video",
+    "save_masks",
+    "save_crops",
+    "save_overlays",
+    "save_preview",
+    "retain_uploads",
+    "preview_max_side",
+    "preview_fps",
+    "video_format",
+    "video_encoder",
+    "draw_boxes",
+    "draw_masks",
+    "mask_opacity",
+)
+
+# Presets change only presentation and retention. Inference settings remain configured.
+PROCESSING_PRESETS = {
+    "performance": {
+        "export_video": False,
+        "save_masks": False,
+        "save_crops": False,
+        "save_overlays": False,
+        "save_preview": False,
+        "retain_uploads": False,
+        "preview_max_side": 640,
+        "preview_fps": 0,
+        "draw_boxes": True,
+        "draw_masks": True,
+        "mask_opacity": 0.55,
+    },
+    "visual": {
+        "export_video": False,
+        "save_masks": False,
+        "save_crops": True,
+        "save_overlays": True,
+        "save_preview": True,
+        "retain_uploads": False,
+        "preview_max_side": 960,
+        "preview_fps": 4,
+        "draw_boxes": True,
+        "draw_masks": True,
+        "mask_opacity": 0.55,
+    },
+    "full_export": {
+        "export_video": True,
+        "save_masks": True,
+        "save_crops": True,
+        "save_overlays": True,
+        "save_preview": True,
+        "retain_uploads": False,
+        "preview_max_side": 960,
+        "preview_fps": 2,
+        "video_format": "mp4",
+        "video_encoder": "auto",
+        "draw_boxes": True,
+        "draw_masks": True,
+        "mask_opacity": 0.55,
+    },
+}
 
 
-def model_status(models: ModelPaths) -> list[dict]:
+def model_status(models: ModelPaths, options: RunOptions | None = None) -> list[dict]:
     """Check local prerequisites without downloading or allocating model tensors."""
-    runtime = all(
-        importlib.util.find_spec(name)
-        for name in (
-            "torch",
-            "torchvision",
-            "torchreid",
-            "transformers",
-            "cv2",
-            "trackers",
-        )
-    )
+    options = options or RunOptions()
+    packages = ["torch", "torchvision", "ultralytics", "cv2", "trackers"]
+    if options.use_reid:
+        packages.append("torchreid")
+    if options.fashion_enabled:
+        packages.append("transformers")
+    runtime = all(importlib.util.find_spec(name) for name in packages)
     cached = False
-    if importlib.util.find_spec("huggingface_hub"):
+    if options.fashion_enabled and importlib.util.find_spec("huggingface_hub"):
         from huggingface_hub import try_to_load_from_cache
 
         def exists(name: str) -> bool:
-            path = try_to_load_from_cache(FASHION_MODEL, name, revision=FASHION_REVISION)
+            path = try_to_load_from_cache(
+                models.fashion_model, name, revision=models.fashion_revision
+            )
             return isinstance(path, str) and Path(path).is_file()
 
         cached = (
@@ -53,10 +123,16 @@ def model_status(models: ModelPaths) -> list[dict]:
         },
         {
             "name": "Appearance tracking",
-            "detail": "OSNet local checkpoint",
-            "ready": models.reid.is_file(),
+            "detail": "OSNet local checkpoint" if options.use_reid else "ByteTrack only",
+            "ready": not options.use_reid or models.reid.is_file(),
+            "enabled": options.use_reid,
         },
-        {"name": "Clothing analysis", "detail": "SegFormer cached checkpoint", "ready": cached},
+        {
+            "name": "Clothing analysis",
+            "detail": "SegFormer cached checkpoint" if options.fashion_enabled else "Disabled",
+            "ready": not options.fashion_enabled or cached,
+            "enabled": options.fashion_enabled,
+        },
         {"name": "Inference runtime", "detail": "Local Python environment", "ready": runtime},
     ]
 
@@ -64,14 +140,18 @@ def model_status(models: ModelPaths) -> list[dict]:
 class JobManager:
     """Serialize inference work and protect immutable status snapshots."""
 
-    def __init__(self, root: Path, runner: object) -> None:
+    def __init__(self, root: Path, runner: object, defaults: RunOptions | None = None) -> None:
         self.root, self.runner = root.resolve(), runner
         self.root.mkdir(parents=True, exist_ok=True)
+        self.defaults = defaults or RunOptions()
         self.lock = Lock()
         self.uploads: dict[str, Path] = {}
         self.jobs: dict[str, dict] = {}
         self.cancel = Event()
         self.thread: Thread | None = None
+        self._preview_job: str | None = None
+        self._preview_store = PreviewStore()
+        self._telemetry: tuple[str, RunProfiler, ResourceSampler] | None = None
 
     def register(self, path: Path) -> str:
         """Register only uploads created by this server."""
@@ -80,7 +160,7 @@ class JobManager:
             self.uploads[key] = path
         return key
 
-    def start(self, upload: str, options: RunOptions) -> str:
+    def start(self, upload: str, options: RunOptions, *, preview_requested: bool = False) -> str:
         """Reject simultaneous runs and unknown uploads before starting a worker."""
         with self.lock:
             if self.thread is not None and self.thread.is_alive():
@@ -94,32 +174,178 @@ class JobManager:
                 "phase": "Preparing analysis",
                 "frames": 0,
                 "people": 0,
+                "confirmed": 0,
+                "active_tracks": 0,
+                "pending_tracks": 0,
+                "analyzed": 0,
                 "results": [],
+                "gallery": [],
                 "elapsed": 0,
                 "processing_fps": 0,
+                "options": asdict(options),
             }
-            self.cancel = Event()
-            self.thread = Thread(target=self._run, args=(key, self.uploads[upload], options))
-            self.thread.start()
+            cancel = Event()
+            preview_store = PreviewStore(demand_driven=True)
+            if preview_requested:
+                preview_store.request_preview()
+            thread = Thread(
+                target=self._run,
+                args=(key, self.uploads[upload], options, preview_store, cancel),
+            )
+            try:
+                thread.start()
+            except RuntimeError as error:
+                del self.jobs[key]
+                raise ValueError("Cannot start an analysis worker") from error
+            self.cancel, self.thread = cancel, thread
+            self._preview_job, self._preview_store = key, preview_store
             return key
 
-    def _run(self, key: str, video: Path, options: RunOptions) -> None:
+    def _run(
+        self, key: str, video: Path, options: RunOptions, preview_store: PreviewStore, cancel: Event
+    ) -> None:
         def emit(values: dict) -> None:
+            if isinstance(self.runner, VideoRunner) and "results" in values:
+                with self.lock:
+                    same_results = len(values["results"]) == len(self.jobs[key]["results"])
+                if same_results:
+                    values = {name: value for name, value in values.items() if name != "results"}
+            detached = copy.deepcopy(values)
             with self.lock:
-                self.jobs[key].update(copy.deepcopy(values))
+                job = self.jobs[key]
+                job.update(detached)
+                if cancel.is_set() and self.jobs[key]["state"] == "running":
+                    self.jobs[key]["phase"] = "Stopping after current inference"
 
+        profiler = None
         try:
-            result = self.runner.run(video, self.root / key, options, emit, self.cancel)
-            emit(result)
-        except Exception as error:
-            emit({"state": "failed", "phase": "Analysis failed", "error": str(error)})
+            if isinstance(self.runner, VideoRunner):
+                profiler = RunProfiler()
+                # Sample the system and physical GPUs without resetting CUDA allocator peaks.
+                with ResourceSampler(
+                    "auto", interval=options.resource_sample_interval, wait_for_first=False
+                ) as sampler:
+                    with self.lock:
+                        self._telemetry = (key, profiler, sampler)
+                    result = self.runner.run(
+                        video,
+                        self.root / key,
+                        options,
+                        emit,
+                        cancel,
+                        preview_store=preview_store,
+                        profiler=profiler,
+                    )
+            else:
+                result = self.runner.run(
+                    video, self.root / key, options, emit, cancel, preview_store=preview_store
+                )
+        except BaseException as error:
+            result = {
+                "state": "failed",
+                "phase": "Analysis failed",
+                "termination_reason": failure_termination_reason(profiler),
+                "error": str(error) or type(error).__name__,
+            }
+        if not options.retain_uploads:
+            try:
+                result["upload_retained"] = not self._discard_upload(video)
+            except OSError as error:
+                result["upload_retained"] = True
+                result["retention_warning"] = f"Could not remove the uploaded video: {error}"
+        if not options.save_preview:
+            preview_store.clear()
+        with self.lock:
+            if self._telemetry is not None and self._telemetry[0] == key:
+                _, profiler, sampler = self._telemetry
+                result.update(
+                    telemetry=profiler.live(),
+                    resources=sampler.latest(),
+                    runtime_profile=profiler.report(),
+                    resource_profile=sampler.report(),
+                )
+                self._telemetry = None
+        emit(result)
 
-    def snapshot(self, key: str) -> dict:
+    def _discard_upload(self, path: Path) -> bool:
+        """Remove only server-generated upload files and revoke their registration."""
+        if path.parent.resolve() != (self.root / "uploads").resolve() or not re.fullmatch(
+            r"[a-f0-9]{32}\.video", path.name
+        ):
+            return False
+        path.unlink(missing_ok=True)
+        with self.lock:
+            for key in [key for key, registered in self.uploads.items() if registered == path]:
+                del self.uploads[key]
+        return True
+
+    def cleanup_uploads(self) -> list[str]:
+        """Remove unused registered uploads at shutdown when retention is disabled."""
+        warnings = []
+        if not self.defaults.retain_uploads:
+            with self.lock:
+                uploads = list(self.uploads.values())
+            for path in uploads:
+                try:
+                    self._discard_upload(path)
+                except OSError as error:
+                    warnings.append(f"Could not remove uploaded video: {error}")
+        return warnings
+
+    def snapshot(
+        self, key: str, *, gallery_from: int | None = None, preview_requested: bool = False
+    ) -> dict:
         """Return a detached snapshot so readers cannot mutate running state."""
         with self.lock:
             if key not in self.jobs:
                 raise KeyError(key)
-            return copy.deepcopy(self.jobs[key])
+            # Nested values are replaced, never edited in place by the producer.
+            job = self.jobs[key].copy()
+            telemetry = self._telemetry if self._telemetry and self._telemetry[0] == key else None
+            preview_store = self._preview_store if key == self._preview_job else None
+        if gallery_from is None:
+            status = copy.deepcopy(job)
+        else:
+            gallery = job.get("gallery", job["results"])
+            offset = min(gallery_from, len(gallery))
+            status = copy.deepcopy(
+                {
+                    name: value
+                    for name, value in job.items()
+                    if name not in {"results", "gallery", "confirmations"}
+                }
+            )
+            status.update(
+                gallery=copy.deepcopy(gallery[offset:]),
+                gallery_offset=offset,
+                gallery_total=len(gallery),
+            )
+        if telemetry is not None:
+            _, profiler, sampler = telemetry
+            status.update(telemetry=profiler.live(), resources=copy.deepcopy(sampler.latest()))
+        if preview_store is not None:
+            if preview_requested and job["state"] == "running":
+                preview_store.request_preview()
+            latest = preview_store.snapshot()
+            if latest is not None:
+                status.update(preview="preview.jpg", preview_frame=latest.frame_id)
+        return status
+
+    def preview(self, key: str) -> PreviewFrame:
+        """Return the active job's latest image, including after it has stopped."""
+        with self.lock:
+            store = self._preview_store if key == self._preview_job else None
+        if store is not None:
+            store.request_preview()
+        latest = store.snapshot() if store is not None else None
+        if latest is None:
+            raise KeyError(key)
+        return latest
+
+    def state(self, key: str) -> str:
+        """Check artifact readiness without copying session results."""
+        with self.lock:
+            return self.jobs[key]["state"]
 
     def stop(self, key: str) -> None:
         """Request cancellation at the next inference boundary."""
@@ -127,6 +353,7 @@ class JobManager:
             job = self.jobs[key]
             if job["state"] == "running":
                 self.cancel.set()
+                job["cancel_requested"] = True
                 job["phase"] = "Stopping after current inference"
 
 
@@ -144,6 +371,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
     """Small JSON/file API; arbitrary local paths are never accepted from the UI."""
 
     server: DashboardServer
+
+    def handle(self) -> None:
+        """Treat a client closing its socket as a normal end to the HTTP exchange."""
+        try:
+            super().handle()
+        except (ConnectionError, TimeoutError):
+            pass
 
     def log_message(self, format: str, *args: object) -> None:
         """Keep per-second polling out of the terminal."""
@@ -200,38 +434,105 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         try:
             if path == "/api/health":
-                self._json({"checks": self.server.checks, "max_upload_mb": MAX_UPLOAD // 1024**2})
+                defaults = self.server.manager.defaults
+                self._json(
+                    {
+                        "checks": self.server.checks,
+                        "max_upload_mb": MAX_UPLOAD // 1024**2,
+                        "device": defaults.device,
+                        "defaults": {field: getattr(defaults, field) for field in RUN_FIELDS},
+                        "presets": PROCESSING_PRESETS,
+                        "confirmation_frames": defaults.confirmation_frames,
+                    }
+                )
             elif re.fullmatch(r"/api/jobs/[a-f0-9]{32}", path):
-                self._json(self.server.manager.snapshot(path.rsplit("/", 1)[1]))
+                query = parse_qs(urlparse(self.path).query, keep_blank_values=True)
+                offset = query.get("gallery_from")
+                interest = query.get("preview", ["0"])
+                if offset is not None and (
+                    len(offset) != 1 or not re.fullmatch(r"\d{1,9}", offset[0])
+                ):
+                    self._json({"error": "Invalid gallery offset"}, 400)
+                    return
+                if interest not in (["0"], ["1"]):
+                    self._json({"error": "Invalid preview interest"}, 400)
+                    return
+                self._json(
+                    self.server.manager.snapshot(
+                        path.rsplit("/", 1)[1],
+                        gallery_from=int(offset[0]) if offset else None,
+                        preview_requested=interest == ["1"],
+                    )
+                )
             elif re.fullmatch(
-                r"/artifacts/[a-f0-9]{32}/(preview\.jpg|annotated\.webm|report\.json|results\.zip|person-\d+(-source)?\.jpg)",
+                r"/artifacts/[a-f0-9]{32}/(preview\.jpg|annotated\.(webm|avi|mp4)|report\.json|results\.zip|persons\.json|persons\.csv|categories\.csv|aggregates\.csv|person-\d+(-source)?\.jpg)",
                 path,
             ):
                 _, _, key, name = path.split("/")
-                self.server.manager.snapshot(key)
-                self._file(self.server.manager.root / key / name)
+                if name == "preview.jpg":
+                    self._preview_response(self.server.manager.preview(key))
+                else:
+                    state = self.server.manager.state(key)
+                    if (
+                        name
+                        in {
+                            "annotated.webm",
+                            "annotated.avi",
+                            "annotated.mp4",
+                            "persons.json",
+                            "persons.csv",
+                            "categories.csv",
+                            "aggregates.csv",
+                            "report.json",
+                            "results.zip",
+                        }
+                        and state == "running"
+                    ):
+                        raise FileNotFoundError(name)
+                    self._file(self.server.manager.root / key / name)
             else:
                 self._json({"error": "Not found"}, 404)
         except (KeyError, FileNotFoundError):
             self._json({"error": "Not found"}, 404)
-        except (BrokenPipeError, ConnectionResetError):
-            pass
 
-    def _file(self, path: Path) -> None:
-        size = path.stat().st_size
+    def _range(self, size: int) -> tuple[int, int, int] | None:
         start, end, code = 0, size - 1, 200
         requested = self.headers.get("Range")
         if requested:
             match = re.fullmatch(r"bytes=(\d+)-(\d*)", requested)
             if not match:
                 self._json({"error": "Unsupported range"}, 416)
-                return
+                return None
             start = int(match[1])
             end = min(int(match[2]) if match[2] else end, end)
             if start > end:
                 self._json({"error": "Range outside file"}, 416)
-                return
+                return None
             code = 206
+        return start, end, code
+
+    def _preview_response(self, preview: PreviewFrame) -> None:
+        # A slow client holds only its immutable snapshot, never a publisher lock.
+        self.connection.settimeout(5)
+        size = len(preview.jpeg)
+        byte_range = self._range(size)
+        if byte_range is None:
+            return
+        start, end, code = byte_range
+        self._headers(code, "image/jpeg", end - start + 1)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("X-Preview-Frame", str(preview.frame_id))
+        if code == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        self.wfile.write(memoryview(preview.jpeg)[start : end + 1])
+
+    def _file(self, path: Path) -> None:
+        size = path.stat().st_size
+        byte_range = self._range(size)
+        if byte_range is None:
+            return
+        start, end, code = byte_range
         with path.open("rb") as stream:
             self._headers(
                 code,
@@ -289,12 +590,29 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if self.path == "/api/jobs":
                 if not all(check["ready"] for check in self.server.checks):
                     raise ValueError("Model setup is incomplete. See the readiness panel.")
-                options = RunOptions(
-                    data.get("max_frames", 300),
-                    data.get("device", "auto"),
-                    data.get("output_width", 1280),
+                defaults = self.server.manager.defaults
+                if data.get("max_frames", defaults.max_frames) is None:
+                    raise ValueError("Frame limit must be between 1 and 20,000")
+                preset = data.get("preset", "custom")
+                if not isinstance(preset, str) or (
+                    preset != "custom" and preset not in PROCESSING_PRESETS
+                ):
+                    raise ValueError("Unknown processing preset")
+                overrides = PROCESSING_PRESETS.get(preset, {}) | {
+                    field: data[field] for field in RUN_FIELDS if field in data
+                }
+                options = replace(defaults, **overrides)
+                preview_requested = data.get("preview", False)
+                if type(preview_requested) is not bool:
+                    raise ValueError("Preview interest must be Boolean")
+                self._json(
+                    {
+                        "id": self.server.manager.start(
+                            data.get("upload_id"), options, preview_requested=preview_requested
+                        )
+                    },
+                    202,
                 )
-                self._json({"id": self.server.manager.start(data.get("upload_id"), options)}, 202)
             elif re.fullmatch(r"/api/jobs/[a-f0-9]{32}/cancel", self.path):
                 self.server.manager.stop(self.path.split("/")[3])
                 self._json({"ok": True})
@@ -302,5 +620,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._json({"error": "Not found"}, 404)
         except (ValueError, KeyError, TypeError) as error:
             self._json({"error": str(error)}, 400)
+        except (ConnectionError, TimeoutError):
+            return
         except OSError:
             self._json({"error": "Cannot save the upload; check local disk space"}, 500)

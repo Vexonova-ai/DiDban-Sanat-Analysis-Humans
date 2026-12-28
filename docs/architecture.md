@@ -1,4 +1,4 @@
-# Intended architecture
+# Implemented architecture
 
 The local dashboard implements ordered bounded worker queues.
 
@@ -16,12 +16,15 @@ flowchart TD
   I --> J[PersonBuffer: 15 valid observations]
   J --> K[QualitySelector]
   K --> L[ConfirmedPerson]
-  L --> Q2[Bounded Queue 2]
-  Q2 --> M[SegFormer B2 Clothes]
+  I --> Q2[Bounded Queue 2: tracked frame and confirmations]
+  L --> Q2
+  Q2 --> M[SegFormer B2 Clothes when confirmed]
   M --> N[MaskExtractor]
   N --> O[AttributeExtractor]
   O --> P[FashionResult]
-  P --> R[Storage and Evaluation]
+  P --> R[Storage and rendering]
+  Q2 --> R
+  R --> S[Session exports and preview]
 ```
 
 Three application worker threads have these responsibilities:
@@ -43,14 +46,14 @@ are joined before tracker reset. Cancellation waits for current native inference
 The job thread owns fashion, storage and rendering; dedicated threads own detection
 and tracking. Frames are never dropped to improve reported throughput.
 
-## Proposed buffer policy
+## Implemented buffer policy
 
 Count valid observations from distinct frames, require fifteen, and initially allow
 non-consecutive observations. Select a suitable source crop while retaining its frame
 and timestamp. Confirm each anonymous identity once per video session. Explicit reset
 clears session state. Preserve a session confirmation record beyond temporary buffer
-expiration to prevent duplicate confirmation. Quality thresholds, expiration periods,
-memory limits, duplicate-frame handling and reappearance behavior need agreement and
+expiration to prevent duplicate confirmation. Configurable quality thresholds, expiration periods,
+memory limits, duplicate-frame handling and reappearance behavior have regression
 tests. The implemented buffer policy is described in tracking.md.
 
 Use object-oriented adapters, SOLID responsibility boundaries and dependency inversion

@@ -1,7 +1,7 @@
 """Bounded pending observations and once-per-session confirmation."""
 
 import math
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from numbers import Integral
 
 from src.buffer.quality_selector import QualitySelector
@@ -9,9 +9,21 @@ from src.core.interfaces import IPersonBuffer
 from src.core.schemas import ConfirmedPerson, TrackedPerson
 
 
+@dataclass
+class _PendingPerson:
+    """Distinct-frame count and the highest-scoring independently owned observation."""
+
+    count: int
+    last_frame: int
+    last_time: float
+    best: TrackedPerson
+    best_score: float
+
+
 class PersonBuffer(IPersonBuffer):
     """Confirm after distinct valid observations, which need not be consecutive.
 
+    Only the best crop is retained; ties keep the earliest valid observation.
     TTL applies only to incomplete observations. Sent identities remain recorded
     until reset, so expiration cannot cause duplicate confirmations. Limits are
     provisional configuration, not measured tracking-quality guarantees.
@@ -36,8 +48,7 @@ class PersonBuffer(IPersonBuffer):
 
     def reset(self) -> None:
         """Start a new video, discarding crops and all confirmation history."""
-        self._pending: dict[int, dict[int, TrackedPerson]] = {}
-        self._last_seen: dict[int, float] = {}
+        self._pending: dict[int, _PendingPerson] = {}
         self._sent: set[int] = set()
         self._latest_time = -1.0
         self._latest_frame = -1
@@ -46,10 +57,15 @@ class PersonBuffer(IPersonBuffer):
         """Advance video time even on empty frames; reject backwards timestamps."""
         if not math.isfinite(timestamp) or timestamp < 0 or timestamp < self._latest_time:
             raise ValueError("timestamp must be finite, nonnegative and ordered")
+        if timestamp == self._latest_time:
+            return
         self._latest_time = timestamp
-        for pid in list(self._pending):
-            if timestamp - self._last_seen[pid] > self.ttl_seconds:
-                del self._pending[pid], self._last_seen[pid]
+        for pid in [
+            pid
+            for pid, pending in self._pending.items()
+            if timestamp - pending.last_time > self.ttl_seconds
+        ]:
+            del self._pending[pid]
 
     def update(self, person: TrackedPerson) -> ConfirmedPerson | None:
         """Copy valid crops and preserve the selected observation's complete metadata."""
@@ -62,24 +78,37 @@ class PersonBuffer(IPersonBuffer):
         self.expire(person.timestamp)
         self._latest_frame = person.frame_id
         pid = person.person_id
-        if pid in self._sent or self.selector.score(person) is None:
+        pending = self._pending.get(pid)
+        if pid in self._sent or (pending is not None and pending.last_frame == person.frame_id):
             return None
-        if pid not in self._pending:
+        score = self.selector.score(person)
+        if score is None:
+            return None
+        if pending is None:
             if len(self._pending) >= self.max_pending:
-                oldest = min(self._last_seen, key=self._last_seen.get)
-                del self._pending[oldest], self._last_seen[oldest]
-            self._pending[pid] = {}
-        items = self._pending[pid]
-        if person.frame_id in items:
+                oldest = min(self._pending, key=lambda key: self._pending[key].last_time)
+                del self._pending[oldest]
+            pending = _PendingPerson(
+                1,
+                person.frame_id,
+                person.timestamp,
+                replace(person, crop=person.crop.copy()),
+                score,
+            )
+            self._pending[pid] = pending
+        else:
+            pending.count += 1
+            pending.last_frame = person.frame_id
+            pending.last_time = person.timestamp
+            if score > pending.best_score:
+                pending.best = replace(person, crop=person.crop.copy())
+                pending.best_score = score
+        if pending.count < self.required:
             return None
-        items[person.frame_id] = replace(person, crop=person.crop.copy())
-        self._last_seen[pid] = person.timestamp
-        if len(items) < self.required:
-            return None
-        best = self.selector.select(list(items.values()))
+        best = pending.best
         result = ConfirmedPerson(
-            pid, best.frame_id, best.timestamp, self.required, best.bbox, best.crop.copy()
+            pid, best.frame_id, best.timestamp, self.required, best.bbox, best.crop
         )
         self._sent.add(pid)
-        del self._pending[pid], self._last_seen[pid]
+        del self._pending[pid]
         return result
