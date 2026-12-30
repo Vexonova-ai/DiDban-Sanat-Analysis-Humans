@@ -1,10 +1,11 @@
-"""Process a local video with the shared DiDban pipeline, without a dashboard."""
+"""Process a file, camera, or stream through the shared DiDban pipeline."""
 
 import argparse
 import signal
 import sys
 from collections.abc import Callable
 from dataclasses import replace
+from getpass import getpass
 from pathlib import Path
 from threading import Event
 from time import perf_counter
@@ -12,6 +13,8 @@ from uuid import uuid4
 
 import numpy as np
 
+from src.detection.live_video_reader import LiveSource
+from src.pipeline.configuration import LIVE_RETENTION_OFF
 from src.pipeline.profiling import RunProfiler
 from src.pipeline.video_runner import (
     FASHION_MODEL,
@@ -27,7 +30,26 @@ def build_parser(*, legacy: bool = False, benchmark: bool = False) -> argparse.A
     """Share local model and pipeline options across CLI and benchmark entry points."""
     description = "Compare sequential and threaded video processing" if benchmark else __doc__
     parser = argparse.ArgumentParser(description=description)
-    parser.add_argument("video", type=Path, help="Local input video")
+    if legacy or benchmark:
+        parser.add_argument("video", type=Path, help="Local input video")
+    else:
+        sources = parser.add_mutually_exclusive_group(required=True)
+        sources.add_argument("video", nargs="?", type=Path, help="Local input video")
+        sources.add_argument("--camera", type=int, help="Local OpenCV camera index")
+        sources.add_argument(
+            "--stream",
+            nargs="?",
+            const="",
+            help="RTSP, HTTP, or HTTPS URL (omit to enter privately)",
+        )
+        parser.add_argument("--open-timeout", type=float, help="Live connection timeout in seconds")
+        parser.add_argument("--read-timeout", type=float, help="Live frame timeout in seconds")
+        parser.add_argument(
+            "--reconnect-attempts", type=int, help="Total additional live connections"
+        )
+        parser.add_argument(
+            "--fallback-fps", type=float, help="Nominal rate if capture reports none"
+        )
     parser.add_argument("--config", type=Path, default=Path("configs/pipeline.yaml"))
     parser.add_argument("--detector-weights", type=Path, default=Path("weights/yolov8n.pt"))
     parser.add_argument("--reid-weights", type=Path, default=Path("weights/osnet_x1_0_msmt17.pth"))
@@ -41,7 +63,7 @@ def build_parser(*, legacy: bool = False, benchmark: bool = False) -> argparse.A
         default=300 if legacy or benchmark else None,
         help="Limit processed frames (default: 300)"
         if legacy or benchmark
-        else "Limit processed frames (default: entire input)",
+        else "Limit processed frames (default: entire file or 300 live frames)",
     )
     parser.add_argument(
         "--output",
@@ -123,6 +145,9 @@ def build_parser(*, legacy: bool = False, benchmark: bool = False) -> argparse.A
 def load_run_options(args: argparse.Namespace) -> tuple[ModelPaths, RunOptions]:
     """Merge validated YAML settings and explicit CLI overrides; verify local inputs."""
     defaults = RunOptions.from_yaml(args.config)
+    live = args.video is None
+    if live:
+        defaults = replace(defaults, **LIVE_RETENTION_OFF)
     overrides = {
         "device": args.device,
         "execution_mode": args.execution_mode,
@@ -142,11 +167,15 @@ def load_run_options(args: argparse.Namespace) -> tuple[ModelPaths, RunOptions]:
         "preview_max_side": args.preview_max_side,
         "preview_fps": args.preview_fps,
         "warmup_models": args.warmup_models,
+        "live_open_timeout": getattr(args, "open_timeout", None),
+        "live_read_timeout": getattr(args, "read_timeout", None),
+        "live_reconnect_attempts": getattr(args, "reconnect_attempts", None),
+        "live_fallback_fps": getattr(args, "fallback_fps", None),
     }
     options = replace(
         defaults,
         **{key: value for key, value in overrides.items() if value is not None},
-        max_frames=args.max_frames,
+        max_frames=defaults.max_frames if live and args.max_frames is None else args.max_frames,
         output_width=args.output_width,
         export_video=args.export,
         video_format=args.format or defaults.video_format,
@@ -162,7 +191,7 @@ def load_run_options(args: argparse.Namespace) -> tuple[ModelPaths, RunOptions]:
             save_overlays=False,
             save_preview=False,
         )
-    required = [args.video, args.detector_weights]
+    required = [args.detector_weights] if live else [args.video, args.detector_weights]
     if options.use_reid:
         required.append(args.reid_weights)
     for path in required:
@@ -185,6 +214,18 @@ def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
     parser = build_parser(legacy=legacy)
     args = parser.parse_args(argv)
     try:
+        video = args.video
+        if video is None and args.camera is not None:
+            video = LiveSource(args.camera)
+        elif video is None:
+            stream = args.stream
+            if not stream:
+                if not sys.stdin.isatty():
+                    raise ValueError(
+                        "An interactive terminal is required to enter a stream URL privately."
+                    )
+                stream = getpass("Stream URL: ")
+            video = LiveSource(stream)
         models, options = load_run_options(args)
     except (OSError, ValueError) as error:
         parser.error(str(error))
@@ -196,10 +237,14 @@ def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
     # Keep aggregate service timings without retaining per-frame samples for long CLI runs.
     profiler = RunProfiler(detailed=False)
     last_progress = -1.0
+    source_state = None
 
     def emit(values: dict) -> None:
-        nonlocal last_progress
+        nonlocal last_progress, source_state
         now = perf_counter()
+        if "source_state" in values and source_state != values["source_state"]:
+            source_state = values["source_state"]
+            print(f"Live {values['source_kind']}: {source_state}", flush=True)
         if values.get("phase") == "Loading models":
             print(
                 f"Loading models on {values['device'].upper()} "
@@ -219,7 +264,7 @@ def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
 
     def process(frame_sink: Callable[[np.ndarray, dict], float | None] | None = None) -> dict:
         return runner.run(
-            args.video, root, options, emit, cancel, frame_sink=frame_sink, profiler=profiler
+            video, root, options, emit, cancel, frame_sink=frame_sink, profiler=profiler
         )
 
     previous_handler = signal.signal(signal.SIGINT, lambda *_: cancel.set())
@@ -244,6 +289,11 @@ def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
         f"{report.get('display_wait_seconds', 0):.2f} s display wait"
     )
     print(f"Termination: {report['termination_reason']}")
+    if report.get("capture_fps") is not None:
+        print(
+            f"Live frames delivered: {report['capture_fps']:.2f} FPS | "
+            f"{report['source_reconnects']} reconnect attempts"
+        )
     if report.get("error"):
         print(report["error"], file=sys.stderr, flush=True)
     if report.get("source_metadata_warning"):

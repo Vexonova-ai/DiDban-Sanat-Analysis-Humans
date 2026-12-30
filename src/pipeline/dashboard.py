@@ -6,6 +6,7 @@ import json
 import mimetypes
 import re
 import secrets
+from collections import deque
 from dataclasses import asdict, replace
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,6 +15,8 @@ from threading import Event, Lock, Thread
 from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
+from src.detection.live_video_reader import LiveSource
+from src.pipeline.configuration import LIVE_RETENTION_OFF
 from src.pipeline.preview import PreviewFrame, PreviewStore
 from src.pipeline.profiling import RunProfiler
 from src.pipeline.resources import ResourceSampler
@@ -25,6 +28,7 @@ from src.pipeline.video_runner import (
 )
 
 MAX_UPLOAD = 512 * 1024 * 1024
+MAX_LIVE_JOBS = 8
 STATIC = Path(__file__).with_name("dashboard.html")
 RUN_FIELDS = (
     "max_frames",
@@ -147,6 +151,7 @@ class JobManager:
         self.lock = Lock()
         self.uploads: dict[str, Path] = {}
         self.jobs: dict[str, dict] = {}
+        self._live_jobs: deque[str] = deque()
         self.cancel = Event()
         self.thread: Thread | None = None
         self._preview_job: str | None = None
@@ -160,13 +165,19 @@ class JobManager:
             self.uploads[key] = path
         return key
 
-    def start(self, upload: str, options: RunOptions, *, preview_requested: bool = False) -> str:
-        """Reject simultaneous runs and unknown uploads before starting a worker."""
+    def start(
+        self, upload: str | LiveSource, options: RunOptions, *, preview_requested: bool = False
+    ) -> str:
+        """Schedule an explicit source while preserving the single-job boundary."""
         with self.lock:
             if self.thread is not None and self.thread.is_alive():
                 raise ValueError("An analysis is already running. Stop it or wait for completion.")
-            if upload not in self.uploads:
-                raise ValueError("Upload a video before starting analysis")
+            if isinstance(upload, LiveSource):
+                video = upload
+            else:
+                if upload not in self.uploads:
+                    raise ValueError("Upload a video before starting analysis")
+                video = self.uploads[upload]
             key = uuid4().hex
             self.jobs[key] = {
                 "id": key,
@@ -184,13 +195,15 @@ class JobManager:
                 "processing_fps": 0,
                 "options": asdict(options),
             }
+            if isinstance(video, LiveSource):
+                self.jobs[key].update(source_kind=video.kind, source_state="connecting")
             cancel = Event()
             preview_store = PreviewStore(demand_driven=True)
             if preview_requested:
                 preview_store.request_preview()
             thread = Thread(
                 target=self._run,
-                args=(key, self.uploads[upload], options, preview_store, cancel),
+                args=(key, video, options, preview_store, cancel),
             )
             try:
                 thread.start()
@@ -199,10 +212,19 @@ class JobManager:
                 raise ValueError("Cannot start an analysis worker") from error
             self.cancel, self.thread = cancel, thread
             self._preview_job, self._preview_store = key, preview_store
+            if isinstance(video, LiveSource):
+                self._live_jobs.append(key)
+                if len(self._live_jobs) > MAX_LIVE_JOBS:
+                    del self.jobs[self._live_jobs.popleft()]
             return key
 
     def _run(
-        self, key: str, video: Path, options: RunOptions, preview_store: PreviewStore, cancel: Event
+        self,
+        key: str,
+        video: Path | LiveSource,
+        options: RunOptions,
+        preview_store: PreviewStore,
+        cancel: Event,
     ) -> None:
         def emit(values: dict) -> None:
             if isinstance(self.runner, VideoRunner) and "results" in values:
@@ -247,7 +269,7 @@ class JobManager:
                 "termination_reason": failure_termination_reason(profiler),
                 "error": str(error) or type(error).__name__,
             }
-        if not options.retain_uploads:
+        if isinstance(video, Path) and not options.retain_uploads:
             try:
                 result["upload_retained"] = not self._discard_upload(video)
             except OSError as error:
@@ -601,6 +623,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 overrides = PROCESSING_PRESETS.get(preset, {}) | {
                     field: data[field] for field in RUN_FIELDS if field in data
                 }
+                source = data.get("source")
+                selection = data.get("upload_id")
+                if source is not None:
+                    if selection is not None or not isinstance(source, dict):
+                        raise ValueError("Choose exactly one video source.")
+                    if source.get("type") == "camera" and type(source.get("index")) is int:
+                        selection = LiveSource(source["index"])
+                    elif source.get("type") == "stream" and isinstance(source.get("url"), str):
+                        selection = LiveSource(source["url"])
+                    else:
+                        raise ValueError(
+                            "Choose a camera index or an RTSP, HTTP, or HTTPS stream URL."
+                        )
+                    for field in LIVE_RETENTION_OFF:
+                        overrides[field] = (
+                            data.get(field, False) if field != "retain_uploads" else False
+                        )
                 options = replace(defaults, **overrides)
                 preview_requested = data.get("preview", False)
                 if type(preview_requested) is not bool:
@@ -608,7 +647,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._json(
                     {
                         "id": self.server.manager.start(
-                            data.get("upload_id"), options, preview_requested=preview_requested
+                            selection, options, preview_requested=preview_requested
                         )
                     },
                     202,

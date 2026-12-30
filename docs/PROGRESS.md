@@ -1518,3 +1518,28 @@ remain in ignored `outputs/phase5-acceptance/`.
   work when retained. This checkpoint did not measure comparative throughput.
 
 The dashboard artifact explorer and live capture are separate feature tasks.
+
+## Feature release checkpoint - Live camera and stream input
+
+- The CLI and loopback dashboard explicitly select local camera or RTSP, HTTP, or HTTPS
+  input. Both use the shared runner and its existing ordered sequential and threaded
+  stages. Each run creates fresh tracking and export state.
+- A separate OpenCV capture process keeps native open, read, and release calls outside
+  the analysis workers. The reader requests one frame at a time through a single shared
+  frame slot. A stopped or timed-out capture releases that process. The session has a
+  finite frame limit and reconnect budget, and capture delivery FPS is reported separately
+  from processing throughput and output playback FPS.
+- Live defaults retain structured metadata. Operators can enable visual retention
+  explicitly. The dashboard reuses the bounded preview store and keeps the most recent
+  eight live job snapshots. Older exports remain local on disk.
+- The lightweight pytest suite passed 588 tests with eight expected skips and 100%
+  `src.core` coverage. Focused reruns covered the dashboard, worker shutdown, and an
+  opted-in AVI export. Ruff lint and format, dashboard JavaScript syntax, and Git
+  whitespace checks passed.
+- Windows tests mocked camera, RTSP, and HTTPS devices. The HTTP test decoded an actual
+  loopback MJPEG stream through OpenCV. Physical webcam, live RTSP/HTTPS endpoints, and
+  real-model live CPU/CUDA runs remain unverified. The [manual webcam checklist](dashboard.md#manual-webcam-validation)
+  covers explicit start, preview, stop, restart, and default retention.
+
+Live input is ready for feature review. Dashboard artifact browsing and release qualification are
+separate assigned tasks.

@@ -36,6 +36,39 @@ uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --no-
 
 ## Controls and statistics
 
+### Camera and network streams
+
+Choose one source. The existing positional argument opens a local file. `--camera 0`
+selects the first local OpenCV device. `--stream URL` selects an authorized RTSP, HTTP,
+or HTTPS video stream. Omit the URL after `--stream` to enter it without terminal echo
+or saving it in shell history. Network capture uses the OpenCV FFmpeg backend.
+
+```powershell
+uv run --no-sync python -m scripts.analyze_video --camera 0 --live --max-frames 300
+uv run --no-sync python -m scripts.analyze_video --stream --headless --read-timeout 5 --reconnect-attempts 2
+```
+
+Launching either command opens the selected source. Ctrl+C cancels headless capture.
+In the OpenCV window, Q, Esc, or closing the window stops capture. Live processing defaults
+to a 300-frame limit and metadata-only retention. Explicit `--save-*` or `--export` flags
+enable the selected outputs. Limits range from 1 to 20,000 frames per live session.
+
+Set `live.open_timeout`, `live.read_timeout`, `live.reconnect_attempts`, and
+`live.fallback_fps` in the pipeline YAML or override them with `--open-timeout`,
+`--read-timeout`, `--reconnect-attempts`, and `--fallback-fps`. Timeouts are in seconds.
+Reconnections use one total budget per run. A failed connection reports a redacted error.
+An interruption after processing starts preserves the completed prefix and reports a failure
+if the reconnect budget is exhausted. Live sources have no reported frame count. Frame
+indices begin at zero and capture timestamps measure monotonic elapsed time from the first
+delivered frame, including gaps during reconnection.
+
+Capture delivery FPS measures frames pulled from OpenCV, including backpressure and
+connection gaps. Processing FPS measures completed frames per processing second.
+The nominal rate reported by OpenCV, or the configured fallback, drives tracking and
+constant-rate playback when video export is enabled. Export playback has its own FPS metric.
+
+### File and live display controls
+
 | Key/action | Effect |
 | --- | --- |
 | Space | Pause or resume at a frame boundary. |
@@ -57,7 +90,8 @@ show periodic progress in the console. The final report records decoded, detecte
 tracked, processed and abandoned frame counts, people/confirmation counts, the
 resolved device, options, processing elapsed time and FPS. Live `display_wait_seconds`
 measures time spent in the synchronized display callback, including pauses. The
-processing wall time and FPS include that waiting; source FPS is video metadata.
+processing wall time and FPS include that waiting. Source FPS is file metadata or the live
+source's nominal rate.
 Upstream inference can overlap display waiting, so subtracting the display wait from
 wall time would not establish isolated inference throughput.
 
@@ -73,7 +107,8 @@ sequential/threaded comparisons, use [the benchmark command](benchmark.md).
 | Argument | Behavior |
 | --- | --- |
 | `video` | Required local input video path. |
-| `--live` / `--headless` | Live OpenCV display or console-only operation (default). |
+| `--live` / `--headless` | OpenCV display or console-only operation (default), independent of input type. |
+| `--camera INDEX` / `--stream [URL]` | Explicit live input for the analysis CLI. The legacy checker and benchmark accept local files. |
 | `--export` / `--no-export` | Write or omit annotated video export (standalone default: omit). |
 | `--format webm\|avi\|mp4` | Export format, configured WebM (VP8) by default, AVI (MJPG), or MP4 (H.264). |
 | `--encoder auto\|software\|nvenc\|opencv` | Encoder preference, configured auto by default. Explicit NVENC requires a successful runtime probe and MP4 output. |

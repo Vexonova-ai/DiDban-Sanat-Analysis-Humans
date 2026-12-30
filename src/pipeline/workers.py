@@ -42,12 +42,15 @@ def staged_frames[T, U](
     capacity: int = 8,
     *,
     profiler: RunProfiler | None = None,
+    interrupt_source: Callable[[], None] | None = None,
 ) -> Iterator[Iterator[U]]:
     """Run two producers while the caller owns the third, consuming stage.
 
     Each queue retains at most ``capacity`` packets. Arrays transfer ownership;
     producers must not mutate published packets. Closing the context joins both
-    workers, including after consumer errors. Native inference is not interrupted.
+    workers, including after consumer errors. A live source may supply a nonblocking
+    interrupt callback to stop a pending capture read before the join. Native inference waits
+    for its current call to return.
     """
     if type(capacity) is not int or capacity < 1:
         raise ValueError("Queue capacity must be positive")
@@ -154,6 +157,8 @@ def staged_frames[T, U](
         yield packets
     finally:
         stopped.set()
+        if interrupt_source is not None:
+            interrupt_source()
         for thread in started:
             thread.join()
         packets.close()
