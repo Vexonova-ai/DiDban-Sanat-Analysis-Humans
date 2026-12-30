@@ -34,27 +34,30 @@ were migrated to the rulesets above, eliminating the overlapping review requirem
 The universal PR rule requires zero approvals, no code-owner review and no extra
 approval for unattributed changes; it cannot reintroduce another-reviewer requirements.
 
-## CODEOWNERS activation dependency
+## CODEOWNERS activation
 
 The .github/CODEOWNERS file assigns every path, including itself, to the project
-leader. GitHub evaluates CODEOWNERS from the PR's base branch. At configuration time,
-neither main nor develop contained that file. The project leader explicitly authorized
-merging bootstrap PR 6 into develop and promoting the infrastructure through a PR to
-main after local validation. Ownership becomes active separately on each base when
-the file reaches that branch.
+leader. GitHub evaluates CODEOWNERS from the PR's base branch. The file is present on
+both `main` and `develop`. The temporary leader-only update guard was retired after
+activation. Developers can merge their approved PRs after all required checks pass.
 
-During activation, the temporary update guard (28263045) prevents everyone except the leader from
-merging to the protected branches. This deliberately prevents another developer's
-approval from substituting for leader approval while CODEOWNERS is absent. After the
-ownership file reaches each base branch and its validity is verified, remove that
-branch from the temporary guard. Delete the guard only when both bases are activated.
-Then developers can merge their approved PRs after all checks pass. Do not remove the
-guard early or treat a CODEOWNERS file on a feature branch as active enforcement.
+The ordinary PR review summary may still display `REVIEW_REQUIRED` because it reports
+the rule's default requirement. The individual bypass applies only to the review ruleset.
 
-The ordinary PR review summary may still say REVIEW_REQUIRED because it reports the
-rule's default requirement; the individual bypass is scoped to the review ruleset.
-Only the explicitly authorized bootstrap and promotion merges may be used to verify
-the review exception. CI and branch-safety rules must still pass for those merges.
+## Release-source check rollout
+
+The Release Source Policy workflow runs from the base branch on PRs to `main`. It
+publishes `release-source` to GitHub's test merge commit and accepts only `develop` in
+this repository. `publish-release-source` is the workflow job that publishes the check.
+
+1. Review the workflow on `develop`, then promote it to `main` in the usual release PR.
+2. Verify in GitHub Actions that a PR from this repository's `develop` publishes a
+   successful `release-source` check. Verify a draft PR from a feature branch publishes
+   a failing check and confirm that both checks are associated with their test merge
+   commits and were created by the GitHub Actions app. A fork's `develop` is ineligible.
+3. If verification passes, add a main-only branch ruleset requiring `release-source`
+   from the verified GitHub Actions integration, with no bypass actors. Keep the
+   existing shared `infrastructure` ruleset. Verify the effective rules on both branches.
 
 ## Organization visibility limitation
 

@@ -13,13 +13,16 @@
 - Add relevant tests and run pytest, Ruff lint, and Ruff format checks before completion.
 - Avoid unrelated changes and unnecessary dependencies. Keep fakes under tests only.
 - Never commit private data, embeddings, results, weights, credentials, or personal paths.
-- Use Conventional Commits and feature pull requests targeting develop. Developers
-  require project leader approval and may not bypass reviews or push directly to
-  protected branches. The leader has an individual, pull-request-only review bypass
+- Use Conventional Commits. Branch from develop and open feature pull requests into
+  develop. Release pull requests target main from develop in this repository. Link the
+  issue or milestone, pass the required GitHub Actions checks, and resolve review
+  conversations before merging. Direct pushes, force pushes, and deletion are blocked
+  on both protected branches. Developers require project leader approval. The leader has
+  an individual, pull-request-only review bypass
   and may merge their own PRs without another developer's approval. This exception
   never bypasses required CI or branch safety. Do not use an administrator-wide bypass.
-- Follow docs/repository_permissions.md for CODEOWNERS activation and the temporary
-  leader-only merge guard. Do not merge the bootstrap PR without explicit leader authorization.
+- Follow docs/git_workflow.md and docs/repository_permissions.md for the release-source
+  check rollout and verified branch protections.
 - Do not implement facial recognition or persistent cross-video identity databases.
 - Keep identities anonymous and scoped to one video; exclude demographic inference.
 - For the human analytics upgrade, follow `docs/UPGRADE_PLAN.md` and record decisions,

@@ -2,15 +2,19 @@
 name: Feature
 about: Propose an owned engineering feature
 title: "feat: "
-labels: ""
+labels: enhancement
 ---
 
-## Engineering role, branch, target file and class
+## Problem description
 
-## Objective and required implementation
+## Scope
 
-## Input and output contracts
+Identify the engineering role, target modules, input and output contracts, and dependencies.
 
-## Dependencies and ownership boundaries
+## Acceptance criteria
 
-## Testing requirements and acceptance criteria
+## Testing requirements
+
+## Pipeline preservation constraints
+
+Identify existing contracts, ordering, retention, and session behavior that this feature must preserve.

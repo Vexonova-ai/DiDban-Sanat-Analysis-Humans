@@ -1,6 +1,10 @@
 ## Problem and resulting behavior
 
-Describe the change and the engineering role responsible.
+Describe the change and the engineering role responsible. Link the issue or milestone.
+
+## Branch routing
+
+- [ ] Feature work targets `develop`, or release promotion targets `main` from this repository's `develop` branch.
 
 ## Validation
 
@@ -9,7 +13,8 @@ Describe the change and the engineering role responsible.
 - [ ] Shared contracts remain compatible, or leader approval is requested explicitly.
 - [ ] No private data, weights, credentials, or personal paths are included.
 - [ ] Ownership boundaries are respected.
+- [ ] Required GitHub Actions checks pass and review conversations are resolved before merging.
 
 ## Remaining decisions
 
-Link the issue and describe limitations. Target develop for feature work.
+Describe limitations. For breaking changes, link the migration notes and apply `breaking-change`.

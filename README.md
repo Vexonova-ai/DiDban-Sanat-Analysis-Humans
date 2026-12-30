@@ -388,7 +388,7 @@ Use authorized footage and private output locations. Keep image retention only a
 1. Read [AGENTS.md](AGENTS.md), [data contracts](docs/data_contract.md) and [module responsibilities](docs/module_responsibilities.md). Work from `develop` in a feature branch; the upgrade uses `feature/human-analytics-v2`.
 2. Keep changes scoped to the relevant owner, preserve shared contracts, use professional English and Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`). Contract changes require dedicated review and project leader approval.
 3. Run the tests, Ruff lint, and format checks above. Record validation results and limitations. Keep fakes under tests.
-4. Create a feature PR targeting `develop` through the established review and required CI workflow. `main` is the stable branch. Respect the [Git workflow](docs/git_workflow.md) and [repository permissions](docs/repository_permissions.md); avoid direct protected-branch pushes or policy bypasses. Push/merge only with the applicable authorization.
+4. Open feature PRs into `develop` and release PRs from `develop` into `main`. Follow the required CI and code-owner review process and link the relevant issue or milestone. See the [Git workflow](docs/git_workflow.md) and [repository permissions](docs/repository_permissions.md).
 
 The original nine upgrade phases and subsequent five performance optimization phases are tracked in [UPGRADE_PLAN.md](docs/UPGRADE_PLAN.md), [PROGRESS.md](docs/PROGRESS.md) and [PERFORMANCE_OPTIMIZATION.md](docs/PERFORMANCE_OPTIMIZATION.md).
 
