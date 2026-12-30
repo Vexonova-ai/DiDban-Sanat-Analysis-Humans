@@ -538,7 +538,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         and state == "running"
                     ):
                         raise FileNotFoundError(name)
-                    self._file(self.server.manager.root / key / name)
+                    self._file(f"{key}/{name}")
             else:
                 self._json({"error": "Not found"}, 404)
         except (KeyError, FileNotFoundError):
@@ -707,22 +707,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(memoryview(preview.jpeg)[start : end + 1])
 
-    def _file(self, path: Path) -> None:
-        size = path.stat().st_size
-        byte_range = self._range(size)
-        if byte_range is None:
-            return
-        start, end, code = byte_range
-        with path.open("rb") as stream:
+    def _file(self, relative: str) -> None:
+        with open_file(self.server.manager.root, relative) as stream:
+            size = os.fstat(stream.fileno()).st_size
+            byte_range = self._range(size)
+            if byte_range is None:
+                return
+            start, end, code = byte_range
             self._headers(
                 code,
-                mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+                mimetypes.guess_type(relative)[0] or "application/octet-stream",
                 end - start + 1,
             )
             self.send_header("Accept-Ranges", "bytes")
             if code == 206:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-            if path.suffix == ".zip":
+            if relative.endswith(".zip"):
                 self.send_header("Content-Disposition", 'attachment; filename="didban-results.zip"')
             self.end_headers()
             stream.seek(start)

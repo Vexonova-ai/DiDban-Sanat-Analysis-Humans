@@ -5,8 +5,10 @@ import json
 import signal
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from io import BytesIO
 from threading import Event
-from time import sleep
+from time import monotonic, sleep
+from urllib.parse import urlencode
 from zipfile import ZipFile
 
 import cv2
@@ -190,6 +192,105 @@ def test_cli_live_source_defaults_and_explicit_retention(tmp_path, input_video, 
         assert capture.get(cv2.CAP_PROP_FPS) == pytest.approx(30)
     finally:
         capture.release()
+
+
+def test_live_dashboard_explorer_keeps_committed_person_after_cancellation(
+    tmp_path, input_video, monkeypatch
+):
+    monkeypatch.setattr(live_module, "_capture_worker", mock_opencv_worker)
+    blocked, resume = Event(), Event()
+    fashion_calls = []
+
+    class Detector(SyntheticDetector):
+        def detect(self, frame):
+            if frame.frame_id == 7:
+                blocked.set()
+                assert resume.wait(10)
+            return super().detect(frame)
+
+    class Fashion(SyntheticFashion):
+        def predict(self, person):
+            fashion_calls.append((person.person_id, person.frame_id))
+            return super().predict(person)
+
+    monkeypatch.setattr("src.detection.person_detector.PersonDetector", Detector)
+    monkeypatch.setattr("src.fashion.fashion_model.FashionModel", Fashion)
+    manager = JobManager(
+        tmp_path / "dashboard",
+        VideoRunner(ModelPaths(input_video, input_video)),
+        RunOptions(device="cpu", confirmation_frames=2, warmup_models=False),
+    )
+    with serve_dashboard(manager) as server:
+        headers = credentials(server)
+        try:
+            status, _, started = request(
+                server,
+                "POST",
+                "/api/jobs",
+                json.dumps(
+                    {
+                        "source": {"type": "camera", "index": 0},
+                        "max_frames": 20,
+                        "save_crops": True,
+                        "save_masks": True,
+                        "save_overlays": True,
+                        "preview": True,
+                    }
+                ),
+                headers,
+            )
+            assert status == 202
+            key = json.loads(started)["id"]
+            assert blocked.wait(8)
+            base = f"/api/explorer/sessions/{key}/persons"
+            deadline = monotonic() + 5
+            while True:
+                status, _, body = request(server, "GET", base, headers=headers)
+                assert status == 200
+                ids = json.loads(body)["persons"]
+                if ids or monotonic() >= deadline:
+                    break
+                sleep(0.02)
+            (person_id,) = ids
+            route = f"{base}/{person_id}"
+            status, _, body = request(server, "GET", route, headers=headers)
+            assert status == 200 and manager.state(key) == "running"
+            active = json.loads(body)
+            source_frame = active["source"]["frame_id"]
+            assert source_frame < active["source"]["confirmation_frame_id"]
+            assert {item["kind"] for item in active["files"] if item["available"]} == {
+                "source",
+                "overlay",
+                "parsing",
+                "mask",
+                "part",
+                "metadata",
+            }
+            (crop,) = [item["path"] for item in active["files"] if item["kind"] == "source"]
+            original = request(
+                server, "GET", f"{route}/file?{urlencode({'path': crop})}", headers=headers
+            )
+            gallery = request(server, "GET", f"/artifacts/{key}/{crop}", headers=headers)
+            assert original[0] == gallery[0] == 200 and original[2] == gallery[2]
+            assert (
+                request(server, "GET", f"/artifacts/{key}/preview.jpg", headers=headers)[0] == 200
+            )
+            assert request(server, "POST", f"/api/jobs/{key}/cancel", "{}", headers)[0] == 200
+        finally:
+            resume.set()
+        manager.thread.join(8)
+        assert not manager.thread.is_alive() and manager.state(key) == "cancelled"
+        status, _, body = request(server, "GET", route, headers=headers)
+        assert status == 200 and json.loads(body)["files"] == active["files"]
+        status, _, body = request(server, "GET", f"{route}/zip", headers=headers)
+        assert status == 200
+        with ZipFile(BytesIO(body)) as archive:
+            assert archive.testzip() is None
+            names = set(archive.namelist())
+            assert names == {item["path"] for item in active["files"]}
+        manifest = json.loads((manager.root / key / "persons.json").read_text())
+        assert manifest["artifact_index"][str(person_id)][str(source_frame)] in names
+        assert fashion_calls == [(person_id, source_frame)]
 
 
 def test_full_run_creates_playable_video_report_and_archive(tmp_path, input_video):

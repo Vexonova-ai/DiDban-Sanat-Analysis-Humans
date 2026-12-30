@@ -83,6 +83,23 @@ def test_person_gallery_serves_nested_and_legacy_jpegs(service):
         )
 
 
+def test_dashboard_gallery_rejects_output_links(service, tmp_path):
+    key = "a" * 32
+    service.manager.jobs[key] = {"state": "completed"}
+    elsewhere = tmp_path / "separate-fixture.jpg"
+    elsewhere.write_bytes(b"not a job artifact")
+    directory = service.manager.root / key
+    directory.mkdir()
+    try:
+        (directory / "person-1.jpg").symlink_to(elsewhere)
+    except OSError:
+        pytest.skip("This host does not permit creating file symlinks.")
+    assert (
+        request(service, "GET", f"/artifacts/{key}/person-1.jpg", headers=credentials(service))[0]
+        == 404
+    )
+
+
 def test_live_dashboard_requires_an_explicit_action_and_restarts(tmp_path, monkeypatch):
     class CaptureRunner:
         def __init__(self):
