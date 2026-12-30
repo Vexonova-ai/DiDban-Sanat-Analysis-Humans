@@ -232,6 +232,32 @@ Current processing uses FP32 model inference; FP16 is not enabled.
 
 ## Local artifacts and access
 
+### Person Explorer
+
+Open **Person Explorer** below the anonymous person gallery. Choose the active run or a
+saved dashboard session from this server's output directory. The session selector and
+person lists are paged. Enter part of an anonymous ID and select a semantic category
+to combine the filters. An anonymous ID applies only to its own session.
+
+Select a person to see source-frame provenance, available attributes, and retained
+artifacts. Expand **Extracted regions**, **Category masks**, or **Artifact folders**
+to browse their contents. Thumbnails load on demand. Select an image to open its
+original size, or select **Download person ZIP** to package the available files with
+their session-relative paths.
+
+The active list updates from the dashboard's existing job polling when new confirmed
+people appear. The final manifest can also include unconfirmed observations, which
+may have no retained images. Saved sessions use `persons.json` or an older
+`report.json` if available. Older sessions can show their existing crops, overlays,
+and masks. Indexed parsing masks, extracted regions, and per-observation JSON appear
+when they were saved. Disabled retention and missing files have explicit states.
+
+The explorer discovers session directories directly under the dashboard output root
+on first use. New completed dashboard jobs are indexed automatically. Use
+**Refresh sessions** after copying supported dashboard sessions into the output root.
+File access uses only paths declared for the selected session and person. The explorer
+rejects traversal and symbolic links in artifact paths.
+
 Uploads are stored under `outputs/dashboard/uploads`. Each run receives an independent
 directory under `outputs/dashboard` containing report.json, persons.json, persons.csv,
 categories.csv, aggregates.csv, JSONL records, results.zip and enabled image/video
@@ -277,6 +303,14 @@ local testing tool, not an internet-facing multi-user service. No new dependenci
 external fonts, analytics or remote UI assets are introduced.
 
 ## Validation
+
+To run the Person Explorer checks, use the existing Python test environment and Node's
+built-in test runner. The browser assets remain plain HTML, CSS, and JavaScript.
+
+```powershell
+uv run --no-sync pytest -q -o addopts= tests/unit/test_person_explorer.py tests/unit/test_dashboard.py
+node --test tests/frontend/test_person_explorer.cjs
+```
 
 On 2026-12-17, the full local suite passed 448 tests with two opt-in pretrained tests
 skipped. Ruff lint and format checks passed. New tests cover HTTP session/origin
