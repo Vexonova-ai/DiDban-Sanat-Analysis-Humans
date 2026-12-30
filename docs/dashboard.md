@@ -30,6 +30,40 @@ Use `--port 8766` if the default port is occupied; open the newly printed URL.
    final preview and source upload are retained. The session export panel provides
    individual JSON/CSV files, the annotated video when enabled, and the complete ZIP.
 
+## Live input
+
+Select **Local camera** or **RTSP, HTTP, or HTTPS stream** in Input source. Enter the
+OpenCV camera index or an authorized stream URL, then select **Start live analysis**.
+The dashboard opens the source only after that action. **Stop live analysis** cancels
+the capture. The Analysis tab uses the existing local JPEG preview and shows the
+connection state, delivered capture FPS, processing FPS, and any source error.
+
+Live selection enables a 2 FPS preview and clears image and video retention settings.
+Choose retention explicitly in Analysis controls if you need saved images or video.
+The browser clears the stream URL after starting the job. The server keeps it out of
+status, reports, and capture diagnostics. Structured results remain local.
+
+Live sessions have no known input duration and stop at the configured frame limit or on
+request. `live.open_timeout`, `live.read_timeout`, `live.reconnect_attempts`, and
+`live.fallback_fps` in `configs/pipeline.yaml` control capture. The existing bounded
+pipeline applies backpressure to the live reader. The reader requests one frame at a time
+and does not maintain a separate queue. Buffering and frame drops inside a device, stream,
+or driver are outside the application's statistics. The dashboard keeps the eight most
+recent live job snapshots in memory. Earlier retained exports remain in the local output
+directory.
+
+### Manual webcam validation
+
+1. Connect an authorized webcam and choose index `0`, or the index configured by your OS.
+   Confirm that the camera stays idle before you select **Start live analysis**.
+2. Start with a short frame limit. Verify that the status changes to connected, the
+   Analysis preview updates, and the frame counter advances with no input total.
+3. Select **Stop live analysis**. Verify that processing stops and the camera can be
+   reopened. Start again and verify the frame counter begins a new session.
+4. Verify that a default ZIP has structured outputs and no retained visual artifacts.
+   Try an unused camera index and confirm that the connection fails within the configured
+   retry budget.
+
 ## Processing presets
 
 The browser starts in Performance Mode. The server exposes the preset settings

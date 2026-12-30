@@ -5,6 +5,7 @@ import signal
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from threading import Event
+from time import sleep
 from zipfile import ZipFile
 
 import cv2
@@ -16,14 +17,18 @@ from scripts.benchmark import main as benchmark_main
 from scripts.check_tracking import main as tracking_main
 from src.core.exceptions import InvalidFrameError, StorageError
 from src.core.schemas import Detection, FashionResult
+from src.detection import live_video_reader as live_module
+from src.detection.live_video_reader import LiveSource
 from src.detection.video_reader import VideoReader
 from src.fashion.attribute_extractor import AttributeExtractor
 from src.pipeline.benchmark import BenchmarkOptions, BenchmarkRunner
+from src.pipeline.configuration import LIVE_RETENTION_OFF
 from src.pipeline.dashboard import DashboardHandler, JobManager
 from src.pipeline.preview import PreviewStore
 from src.pipeline.profiling import RunProfiler
 from src.pipeline.video_runner import ModelPaths, RunOptions, VideoRunner
 from tests.fixtures.dashboard_http import credentials, request, serve_dashboard
+from tests.fixtures.live_capture import mock_opencv_worker
 
 
 class SyntheticDetector:
@@ -67,6 +72,123 @@ def input_video(tmp_path, monkeypatch):
         writer.write(np.full((32, 32, 3), 100, dtype=np.uint8))
     writer.release()
     return path
+
+
+@pytest.mark.parametrize("mode", ["sequential", "threaded"])
+def test_live_frames_use_the_shared_ordered_pipeline(tmp_path, input_video, monkeypatch, mode):
+    monkeypatch.setattr(live_module, "_capture_worker", mock_opencv_worker)
+    frames = []
+
+    class Detector(SyntheticDetector):
+        def detect(self, frame):
+            frames.append((frame.frame_id, frame.timestamp, int(frame.image[0, 0, 0])))
+            return super().detect(frame)
+
+    monkeypatch.setattr("src.detection.person_detector.PersonDetector", Detector)
+    profiler = RunProfiler()
+    options = RunOptions(
+        device="cpu",
+        execution_mode=mode,
+        queue_size=1,
+        max_frames=8,
+        confirmation_frames=2,
+        warmup_models=False,
+        **LIVE_RETENTION_OFF,
+    )
+
+    def present(image, stats):
+        sleep(0.04)
+
+    report = VideoRunner(ModelPaths(input_video, input_video)).run(
+        LiveSource(0),
+        tmp_path / "live",
+        options,
+        lambda _: None,
+        Event(),
+        profiler=profiler,
+        frame_sink=present,
+        preview_store=PreviewStore(),
+    )
+    assert report["state"] == "completed" and report["termination_reason"] == "frame_limit"
+    assert report["frames"] == report["decoded_frames"] == report["tracked_frames"] == 8
+    assert [frame for frame, _, _ in frames] == list(range(8))
+    assert [pixel for _, _, pixel in frames] == list(range(1, 9))
+    stamps = [stamp for _, stamp, _ in frames]
+    assert stamps[0] == 0 and all(
+        first < second for first, second in zip(stamps, stamps[1:], strict=False)
+    )
+    assert report["source_reported_frames"] is report["total"] is None
+    assert report["source_state"] == "stopped" and report["capture_fps"] > 0
+    assert report["source_fps_estimated"] and report["skipped_frames"] == 0
+    assert report["preview_frame"] is not None and not report["preview_saved"]
+    if mode == "threaded":
+        queues = profiler.report()["queues"]
+        assert all(queue["peak_depth"] == 1 and queue["capacity"] == 1 for queue in queues.values())
+    with ZipFile(tmp_path / "live/results.zip") as archive:
+        assert "persons.json" in archive.namelist()
+        assert not any(name.endswith((".jpg", ".png", ".webm")) for name in archive.namelist())
+
+
+def test_live_interruption_finalizes_processed_prefix(tmp_path, input_video, monkeypatch):
+    monkeypatch.setattr(live_module, "_capture_worker", mock_opencv_worker)
+    report = VideoRunner(ModelPaths(input_video, input_video)).run(
+        LiveSource(1),
+        tmp_path / "interrupted",
+        RunOptions(
+            device="cpu",
+            max_frames=8,
+            live_reconnect_attempts=1,
+            warmup_models=False,
+            **LIVE_RETENTION_OFF,
+        ),
+        lambda _: None,
+        Event(),
+    )
+    assert report["state"] == "failed" and report["termination_reason"] == "live_disconnected"
+    assert report["source_reconnects"] == 1 and report["source_state"] == "failed"
+    assert report["frames"] == report["decoded_frames"] == 2
+    assert (tmp_path / "interrupted/results.zip").is_file()
+
+
+def test_cli_live_source_defaults_and_explicit_retention(tmp_path, input_video, monkeypatch):
+    monkeypatch.setattr(live_module, "_capture_worker", mock_opencv_worker)
+    options_seen = []
+    original_run = VideoRunner.run
+
+    def run(self, source, root, options, *args, **kwargs):
+        options_seen.append(options)
+        assert isinstance(source, LiveSource)
+        return original_run(self, source, root, options, *args, **kwargs)
+
+    monkeypatch.setattr(VideoRunner, "run", run)
+    common = [
+        "--camera",
+        "0",
+        "--detector-weights",
+        str(input_video),
+        "--no-reid",
+        "--no-fashion",
+        "--max-frames",
+        "2",
+        "--device",
+        "cpu",
+        "--output",
+        str(tmp_path / "cli-live"),
+        "--no-warmup-models",
+    ]
+    assert analyze_main(common) == 0
+    assert analyze_main([*common, "--export", "--format", "avi", "--read-timeout", "3"]) == 0
+    assert all(not getattr(options_seen[0], field) for field in LIVE_RETENTION_OFF)
+    assert options_seen[1].export_video and not options_seen[1].save_crops
+    assert options_seen[1].live_read_timeout == 3
+    (video,) = (tmp_path / "cli-live").rglob("annotated.avi")
+    capture = cv2.VideoCapture(str(video))
+    try:
+        assert capture.isOpened()
+        assert capture.get(cv2.CAP_PROP_FRAME_COUNT) == 2
+        assert capture.get(cv2.CAP_PROP_FPS) == pytest.approx(30)
+    finally:
+        capture.release()
 
 
 def test_full_run_creates_playable_video_report_and_archive(tmp_path, input_video):
