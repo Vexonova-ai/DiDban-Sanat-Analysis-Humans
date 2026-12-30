@@ -1,5 +1,6 @@
 """Actual decoding, tracking and output codecs with injected test-only inference."""
 
+import csv
 import json
 import signal
 from concurrent.futures import ThreadPoolExecutor
@@ -99,9 +100,21 @@ def test_full_run_creates_playable_video_report_and_archive(tmp_path, input_vide
     finally:
         capture.release()
     with ZipFile(output / "results.zip") as archive:
-        assert {"report.json", "annotated.webm", "person-0.jpg", "preview.jpg"} <= set(
-            archive.namelist()
-        )
+        artifacts = record["artifacts"]
+        expected = {
+            "report.json",
+            "annotated.webm",
+            "preview.jpg",
+            artifacts["metadata"],
+            artifacts["source_image"],
+            artifacts["overlay_image"],
+            artifacts["parsing_mask"],
+            artifacts["class_masks"]["Shirt"],
+            artifacts["parts"]["Shirt"],
+        }
+        assert expected <= set(archive.namelist())
+        assert all(archive.namelist().count(name) == 1 for name in expected)
+        assert json.loads(archive.read(artifacts["metadata"])) == record
         assert archive.read("preview.jpg") == previews.snapshot().jpeg
     assert previews.snapshot().frame_id == 24
     assert report["preview_frame"] == 24
@@ -117,6 +130,14 @@ def test_full_run_creates_playable_video_report_and_archive(tmp_path, input_vide
     document = json.loads((output / "persons.json").read_text())
     assert document["session_id"] == report["session_id"] == record["session_id"]
     assert document["persons"][0]["confirmation"]["frame_id"] == source_frame
+    assert document["artifact_index"] == {"0": {str(source_frame): artifacts["metadata"]}}
+    with (output / "persons.csv").open(newline="", encoding="utf-8") as stream:
+        (person_row,) = csv.DictReader(stream)
+    with (output / "categories.csv").open(newline="", encoding="utf-8") as stream:
+        (class_row,) = csv.DictReader(stream)
+    assert person_row["source_image"] == record["source_image"]
+    assert person_row["overlay_image"] == record["image"]
+    assert class_row["mask_path"] == record["paths"]["Shirt"]
 
 
 def test_metadata_only_cli_retains_no_image_artifacts(tmp_path, input_video, monkeypatch):
@@ -150,6 +171,7 @@ def test_metadata_only_cli_retains_no_image_artifacts(tmp_path, input_video, mon
     assert report["encoding"] is None and report["preview_frame"] is None
     assert result["image"] is result["source_image"] is None and result["paths"] == {}
     assert result["categories"][0]["mask_path"] is None
+    assert (session / result["artifacts"]["metadata"]).is_file()
     assert report["aggregates"]["analyzed_people"] == 1
     image_suffixes = {".jpg", ".png", ".webm", ".avi", ".mp4"}
     assert not any(path.suffix in image_suffixes for path in session.rglob("*"))
@@ -434,6 +456,12 @@ def test_two_people_keep_distinct_source_frames_crops_masks_and_colors(
     document = json.loads((output / "persons.json").read_text())
     assert {person["person_id"] for person in document["persons"]} == {
         record["person_id"] for record in report["results"]
+    }
+    assert len(document["artifact_index"]) == 2
+    assert {record["artifacts"]["metadata"] for record in report["results"]} == {
+        path
+        for observations in document["artifact_index"].values()
+        for path in observations.values()
     }
 
 
@@ -1213,14 +1241,26 @@ def test_explicit_bytetrack_only_and_disabled_fashion_skip_optional_models(
     monkeypatch.setattr("src.fashion.fashion_model.FashionModel", forbidden)
     runner = VideoRunner(ModelPaths(input_video, input_video))
     options = RunOptions(device="cpu", use_reid=False, fashion_enabled=False)
+    manifests = []
     for name in ("first", "second"):
-        report = runner.run(input_video, tmp_path / name, options, lambda _: None, Event())
+        output = tmp_path / name
+        report = runner.run(input_video, output, options, lambda _: None, Event())
         assert report["tracking_mode"] == "ByteTrack only" and not report["fashion_enabled"]
         assert report["people"] == report["confirmed"] == 1
         assert report["results"] == [] and report["frames"] == 25
         assert len(report["gallery"]) == 1
         assert report["gallery"][0]["confirmation_frame_id"] >= report["gallery"][0]["frame_id"]
-        assert "image" not in report["gallery"][0]
+        (record,) = report["gallery"]
+        assert record["image"] is None and not record["analysis_available"]
+        assert record["labels"] == [] and record["artifacts"]["parsing_mask"] is None
+        assert (output / record["source_image"]).is_file()
+        assert json.loads((output / record["artifacts"]["metadata"]).read_text()) == record
+        assert not (output / "records/results.jsonl").exists()
+        manifests.append(json.loads((output / "persons.json").read_text()))
+    first, second = manifests
+    assert first["session_id"] != second["session_id"]
+    assert first["persons"][0]["track_ids"] == second["persons"][0]["track_ids"]
+    assert first["artifact_index"] == second["artifact_index"]
 
 
 def test_inference_failure_invalidates_runtime_and_next_session_can_run(
@@ -1280,6 +1320,30 @@ def test_failure_after_confirmation_preserves_committed_structured_results(
     result = document["persons"][0]["fashion"]
     assert all((output / path).is_file() for path in result["paths"].values())
     assert (output / result["image"]).is_file()
+
+
+def test_parsing_failure_keeps_available_confirmation_artifacts(tmp_path, input_video, monkeypatch):
+    class FailingFashion(SyntheticFashion):
+        def predict(self, person):
+            raise RuntimeError("parsing failed")
+
+    monkeypatch.setattr("src.fashion.fashion_model.FashionModel", FailingFashion)
+    output = tmp_path / "failed-parsing"
+    with pytest.raises(RuntimeError, match="parsing failed"):
+        VideoRunner(ModelPaths(input_video, input_video)).run(
+            input_video,
+            output,
+            RunOptions(device="cpu", warmup_models=False),
+            lambda _: None,
+            Event(),
+        )
+    manifest = json.loads((output / "persons.json").read_text())
+    assert manifest["state"] == "failed" and manifest["aggregates"]["analyzed_people"] == 0
+    (person,) = manifest["persons"]
+    assert person["fashion"] is None
+    paths = person["artifacts"]
+    assert (output / paths["metadata"]).is_file() and (output / paths["source_image"]).is_file()
+    assert paths["parsing_mask"] is None
 
 
 def test_runtime_rejects_concurrent_sessions(tmp_path, input_video):
