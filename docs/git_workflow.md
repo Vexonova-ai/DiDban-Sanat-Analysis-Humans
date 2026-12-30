@@ -1,5 +1,10 @@
 # Git and GitHub workflow
 
+Open feature and documentation PRs into `develop`. When the release changes and
+documentation have been reviewed and merged, open a PR from this repository's
+`develop` branch to `main`. Link the issues and verify the release head against the
+[release checklist](FEATURE_RELEASE.md#validation-and-promotion).
+
 A **repository** stores files and their history. **Clone** creates a local copy. A
 **branch** names a line of development. The **working tree** contains editable files.
 **Staging** selects changes for the next **commit**, a named snapshot. **Push** uploads

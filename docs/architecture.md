@@ -1,5 +1,10 @@
 # Implemented architecture
 
+The [release candidate](FEATURE_RELEASE.md) adds a pull-based OpenCV capture process
+for cameras and network streams at the input boundary. It hands off one frame at a
+time to the existing ordered stages. Person Explorer reads saved manifests and the
+dashboard's published gallery records through the loopback service.
+
 The local dashboard implements ordered bounded worker queues.
 
 ```mermaid
