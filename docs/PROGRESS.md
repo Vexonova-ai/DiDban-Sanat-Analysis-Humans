@@ -1563,3 +1563,54 @@ separate assigned tasks.
   image viewer, combined filters, and missing-mask handling.
 
 The next checkpoint is integration and regression qualification of the release features.
+
+## Feature release checkpoint - Integration and regression review
+
+The public `develop` commit `358bf4b` and `main` commit `a258585` have identical
+source trees. This tree is the pre-feature baseline. The integration candidate
+combines PRs 25, 26, and 27 in an isolated worktree. Merge resolutions preserve
+the live controls, nested gallery links, and both sets of regression tests.
+
+- The baseline passed 562 lightweight tests with eight expected skips. The
+  candidate passed 601 with eight expected skips. Both met the 100% shared-core
+  coverage gate. Both frontend behavior tests, dashboard JavaScript syntax, Ruff
+  lint and format, and four offline pretrained tests passed on the candidate.
+- The combined dashboard test confirms that a mocked camera session publishes
+  one analyzed person, serves the same nested crop through the gallery and
+  Explorer, produces a usable preview, and keeps person artifacts and a valid
+  ZIP after cancellation. Older gallery file routes now use the same contained
+  regular-file opens as the Explorer.
+- The benchmark used the existing runner, pinned local models, Windows, an RTX
+  4050 Laptop GPU, and matching 24-frame inputs from the bundled sample image.
+  The warm-up prefix was 20 frames. Each retained-media median used two trials per
+  execution mode and build with the same crop, mask, overlay and AVI retention
+  settings. A separate metadata-only control used one trial per execution mode
+  and build. An earlier baseline batch was substantially slower across multiple
+  unrelated stages. The final warmed, matched batch is reported below.
+
+| Workload and mode | Processing FPS, baseline → candidate | Median trial P95 frame latency | Peak sampled process RSS | Storage service time | Finalization time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Retained, sequential | 32.51 → 31.19 | 57.4 → 58.7 ms | 1,540 → 1,530 MiB | 27.9 → 59.6 ms | 287 → 435 ms |
+| Retained, threaded | 44.70 → 42.38 | 214.6 → 239.6 ms | 1,542 → 1,546 MiB | 34.3 → 64.9 ms | 304 → 458 ms |
+| Metadata only, sequential | 42.20 → 44.18 | 58.5 → 54.2 ms | 1,516 → 1,492 MiB | 3.2 → 5.2 ms | 109 → 128 ms |
+| Metadata only, threaded | 52.74 → 51.51 | 172.0 → 174.2 ms | 1,542 → 1,519 MiB | 4.8 → 6.2 ms | 100 → 140 ms |
+
+All retained trials processed 24 frames, confirmed and analyzed three people,
+and verified 25 FPS playback. Both threaded queues kept their capacity of eight.
+Median retained queue utilization changed from 7.7% to 6.9% for detection to
+tracking and from 16.5% to 16.4% for tracking to output. A matching CLI run
+verified the same person IDs, crop frames, timestamps, boxes, semantic labels,
+attributes, and decoded class-mask pixels across builds.
+
+Retained images increased from 30 files and 173 KB to 57 files and 365 KB when
+indexed masks and semantic parts were added. The session ZIP grew from 3.76 MB
+to 3.93 MB. OpenCV masked copies cut part assembly and PNG encoding from 15.7 ms
+to 8.9 ms in a replay of the three selected crops with identical output pixels.
+The retained workflow still takes longer because it produces more artifacts.
+Archive replay saved about 10 ms when images were stored without recompression,
+at a cost of about 40 KB per sample ZIP. The archive compression policy was kept.
+
+The protected branches still require review and integration of the feature PRs.
+Physical webcam stop and restart, authorized RTSP and HTTPS reconnects, and an
+extended live and retained-export soak remain release checks. PR 24's main-only
+source gate has a separate rollout and verification step.
