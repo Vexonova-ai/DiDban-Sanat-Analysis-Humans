@@ -175,7 +175,7 @@ let busy = false, ready = false, view = 'source', timer = null, galleryCount = 0
 let uploadRequest = null, previewPending = false, cancelPending = false;
 let aggregateKey = '', exportKey = '', gpuKey = '', maxUpload = 512, reconnecting = false;
 const message = text => { put('alert', text); show('alert', !!text); };
-const artifact = name => '/artifacts/' + job + '/' + encodeURIComponent(name);
+const artifact = name => '/artifacts/' + job + '/' + name.split('/').map(encodeURIComponent).join('/');
 const inlineVideo = name => /\.(webm|mp4)$/.test(name || '');
 function progress(value, text) {
   $('progressFill').style.width = (value ?? 0) + '%';

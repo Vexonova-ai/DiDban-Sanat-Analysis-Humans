@@ -1,14 +1,47 @@
 """Session-scoped lossless mask persistence."""
 
-import hashlib
 import re
+from collections import Counter
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager, suppress
 from pathlib import Path
+from shutil import rmtree
 from uuid import uuid4
 
 import numpy as np
 
 from src.core.exceptions import StorageError
 from src.core.schemas import FashionResult
+
+
+def semantic_filenames(labels: Mapping[str, np.ndarray]) -> dict[str, str]:
+    """Use readable names with deterministic suffixes for normalized collisions."""
+    counts: Counter[str] = Counter()
+    filenames = {}
+    for label in sorted(labels):
+        stem = re.sub(r"[^a-z0-9]+", "_", label.casefold()).strip("_")[:64].rstrip("_")
+        stem = stem or "class"
+        if re.fullmatch(r"con|prn|aux|nul|com[1-9]|lpt[1-9]", stem):
+            stem = f"class_{stem}"
+        counts[stem] += 1
+        suffix = f"-{counts[stem]}" if counts[stem] > 1 else ""
+        filenames[label] = f"{stem}{suffix}.png"
+    return filenames
+
+
+def write_image(path: Path, image: np.ndarray) -> None:
+    """Encode and exclusively create an image in a reserved observation."""
+    import cv2
+
+    try:
+        ok, data = cv2.imencode(path.suffix, image)
+        if not ok:
+            raise StorageError(f"Cannot encode image {path.name}.")
+        with path.open("xb") as stream:
+            if stream.write(memoryview(data)) != data.nbytes:
+                raise OSError("Incomplete image write")
+    except (OSError, cv2.error) as error:
+        raise StorageError(f"Cannot save image {path.name}.") from error
 
 
 class MaskStorage:
@@ -33,14 +66,37 @@ class MaskStorage:
 
     def save(self, result: FashionResult) -> dict[str, str]:
         """Write 0/255 PNG masks; returned paths are relative to the storage root."""
-        import cv2
+        with self.observation(result.person_id, result.frame_id) as folder:
+            return self.write_masks(folder, result.masks)
 
-        if any(type(v) is not int or v < 0 for v in (result.person_id, result.frame_id)):
+    @contextmanager
+    def observation(self, person_id: int, frame_id: int) -> Iterator[Path]:
+        """Reserve one observation and remove its files if persistence fails."""
+        if any(type(value) is not int or value < 0 for value in (person_id, frame_id)):
             raise StorageError("Person and frame IDs must be nonnegative integers.")
-        encoded = {}
+        folder = self.session_dir / str(person_id) / str(frame_id)
+        try:
+            folder.mkdir(parents=True, exist_ok=False)
+        except OSError as error:
+            raise StorageError(
+                "Cannot reserve frame output; duplicate results are rejected."
+            ) from error
+        try:
+            yield folder
+        except BaseException as error:
+            try:
+                rmtree(folder)
+                with suppress(OSError):
+                    folder.parent.rmdir()
+            except OSError as cleanup_error:
+                error.add_note(f"Artifact rollback also failed: {cleanup_error}")
+            raise
+
+    def write_masks(self, folder: Path, masks: Mapping[str, np.ndarray]) -> dict[str, str]:
+        """Validate and write lossless class masks into a reserved observation."""
         shape = None
-        for label, mask in result.masks.items():
-            if not isinstance(label, str) or not label:
+        for label, mask in masks.items():
+            if not isinstance(label, str) or not label.strip():
                 raise StorageError("Mask labels must be nonempty strings.")
             if (
                 not isinstance(mask, np.ndarray)
@@ -52,45 +108,13 @@ class MaskStorage:
             if shape is not None and shape != mask.shape:
                 raise StorageError("All masks must share the selected crop dimensions.")
             shape = mask.shape
-            if not self.retain:
-                continue
-            try:
-                ok, data = cv2.imencode(".png", mask.astype(np.uint8) * 255)
-                if not ok:
-                    raise StorageError("PNG encoding failed.")
-                encoded[label] = data.tobytes()
-            except cv2.error as error:
-                raise StorageError("PNG encoding failed.") from error
-        folder = self.session_dir / str(result.person_id) / str(result.frame_id)
-        try:
-            folder.mkdir(parents=True, exist_ok=False)
-        except OSError as error:
-            raise StorageError(
-                "Cannot reserve frame output; duplicate results are rejected."
-            ) from error
-        written = []
+        if not self.retain or not masks:
+            return {}
+        mask_dir = folder / "masks"
+        mask_dir.mkdir()
         paths = {}
-        try:
-            for label, data in encoded.items():
-                path = folder / (hashlib.sha256(label.encode()).hexdigest() + ".png")
-                with path.open("xb") as stream:
-                    written.append(path)
-                    if stream.write(data) != len(data):
-                        raise OSError("Incomplete mask write")
-                paths[label] = path.relative_to(self.root).as_posix()
-            return paths
-        except OSError as error:
-            for path in written:
-                path.unlink(missing_ok=True)
-            folder.rmdir()
-            raise StorageError("Cannot write mask files.") from error
-
-    def rollback(self, result: FashionResult, paths: dict[str, str]) -> None:
-        """Remove only the files and directory reserved by a successful save."""
-        folder = self.session_dir / str(result.person_id) / str(result.frame_id)
-        for label, relative in paths.items():
-            path = folder / (hashlib.sha256(label.encode()).hexdigest() + ".png")
-            if path.relative_to(self.root).as_posix() != relative:
-                raise StorageError("Cannot roll back a mask outside its reserved frame directory.")
-            path.unlink(missing_ok=True)
-        folder.rmdir()
+        for label, filename in semantic_filenames(masks).items():
+            path = mask_dir / filename
+            write_image(path, masks[label].astype(np.uint8) * 255)
+            paths[label] = path.relative_to(self.root).as_posix()
+        return paths

@@ -4,12 +4,10 @@ Create one MaskStorage(root, session_id=None) per video session. A generated UUI
 used by default; existing session directories are rejected rather than overwritten.
 Pass the same root and instance to DataStorage(root, mask_storage). Each save accepts
 FashionResult, writes Boolean masks as single-channel 0/255 PNGs by default, and appends JSONL
-with session, person_id, frame_id, attributes and relative paths. Labels are hashed
-for filenames, so arbitrary category names cannot traverse directories. Duplicate
-person/frame results are rejected. The low-level `save(result)` call persists metadata
-and masks. The shared runner uses `save_person` to validate the confirmed source crop,
-frame, timestamp, bbox and disjoint mask dimensions; source and overlay JPEGs are
-optional. Embeddings are held in session memory only.
+with session, person_id, frame_id, attributes and relative paths. Duplicate person/frame
+results are rejected. The low-level `save(result)` call persists JSONL metadata and masks.
+The shared runner uses `save_person` to validate the confirmed source crop, frame, timestamp,
+bbox and disjoint mask dimensions. Embeddings are held in session memory only.
 
 Use a private, trusted output directory (not shared with untrusted writers). One
 repository instance owns a session; concurrent processes are unsupported. Writes are
@@ -18,6 +16,35 @@ an incomplete JSONL append and removes the newly reserved masks and images, pres
 earlier records. Structured export failures remove newly created incomplete exports;
 the ZIP is published after successful finalization. Power loss or a filesystem failure
 during rollback can still leave incomplete artifacts, so inspect failed sessions.
+
+## Per-person artifacts
+
+Each confirmed identity has a `records/<person_id>/` directory within its run output.
+Its selected observation lives under `records/<person_id>/<source_frame>/`. The runner
+still selects one observation per confirmed identity. Storage can also retain different
+source frames in separate observation directories.
+
+| Observation artifact | Contents |
+| --- | --- |
+| `person.json` | Session and person IDs, selected source frame and time, bbox, confirmation frame, available class labels, attributes, and relative artifact paths. |
+| `person.jpg` | Best full-person source crop according to the existing selection policy. |
+| `person-overlay.jpg` | Existing segmentation visualization on the selected source crop. |
+| `parsing.png` | Crop-aligned indexed parsing mask. Zero identifies unlabeled pixels. `artifacts.parsing_labels` maps nonzero values to the original labels. |
+| `masks/<class>.png` | Lossless binary mask for each available class. |
+| `parts/<class>.png` | Crop-aligned PNG with the original pixels for a nonempty class and transparent pixels outside it. |
+
+Class filenames use lowercase filesystem-safe names such as `hair.png`,
+`upper_clothes.png`, and `pants.png`. Names that normalize to the same stem receive
+deterministic numeric suffixes within the observation. Metadata retains original labels.
+The parsing adapter supplies masks and attributes but does not publish per-class
+confidence scores. Detector confidence is available at detection time and is not carried
+by the selected tracked observation. Exported attributes retain any confidence values
+supplied by the parsing result.
+
+Consumers should resolve the paths in the metadata from the session output root. Paths in
+earlier exports remain valid for those sessions, including flat JPEGs and hashed PNGs.
+`persons.json` adds `artifact_index`, keyed by anonymous person ID and source frame, to
+find each observation's `person.json` directly.
 
 VideoRenderer.render accepts FrameData, a list of same-frame TrackedPerson objects,
 and optionally a list of same-frame FashionResult objects. It copies the image and
@@ -32,7 +59,7 @@ are meaningful only inside that session. The session directory contains:
 
 | File | Contents |
 | --- | --- |
-| `persons.json` | Versioned metadata for all observed anonymous IDs, including unconfirmed and fashion-disabled people, state, processed frame count, confirmation source metadata, associated fashion observation and aggregates. |
+| `persons.json` | Versioned metadata for all observed anonymous IDs, including unconfirmed and fashion-disabled people, state, processed frame count, confirmation source metadata, associated fashion observation, artifact index and aggregates. |
 | `persons.csv` | One row per observed person with first/last frame and timestamp, observation count, track IDs, selected source bbox/frame/time, confirmation frame, analysis flag and retained crop/overlay references. |
 | `categories.csv` | One row per predicted category on an analyzed person, joined by session/person/source frame. Includes garment flag, pixel count, coverage, presence, approximate garment color and optional mask path. |
 | `aggregates.csv` | Category, category/color, garment-color and distinct-person/color counts with explicit denominators and ratios. |
@@ -63,8 +90,10 @@ CLI to omit retained PNG masks, source crops, overlays, preview JPEG, and annota
 video; or choose `--no-save-masks`, `--no-save-crops`, `--no-save-overlays`,
 `--no-save-preview` and `--no-export` independently. Corresponding YAML settings
 are `storage.save_masks`, `save_crops`, `save_overlays`, `save_preview` and `save_video`.
-Structured metadata always remains available; omitted image paths are null or absent
-from the legacy paths mapping. Live previews remain bounded in memory during processing
+The mask switch controls both indexed and binary masks. Part images require both crop
+and mask retention. When fashion analysis is disabled, confirmed people still have
+metadata and an optional source crop. Omitted image paths are null or absent from the
+relevant path mappings. Live previews remain bounded in memory during processing
 and are released at session end if `save_preview` is false. A headless run without
 a preview consumer skips preview JPEG encoding when retention is disabled. CLI input
 files are never deleted or copied into session outputs. Set `storage.retain_uploads: false` in a dashboard
