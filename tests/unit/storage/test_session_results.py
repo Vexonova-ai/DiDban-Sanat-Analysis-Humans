@@ -128,7 +128,8 @@ def test_observation_artifacts_preserve_semantics_and_source_pixels(tmp_path):
         person = selected(frame=frame)
         masks = {}
         for row, label in enumerate(labels):
-            region = np.zeros(person.image.shape[:2], dtype=bool)
+            height, width = person.image.shape[:2]
+            region = np.zeros((height, width * 2), dtype=bool)[:, ::2]
             region[row, :4] = True
             masks[label] = region
         if frame:

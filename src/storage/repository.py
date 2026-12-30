@@ -190,16 +190,19 @@ class DataStorage:
         paths: dict[str, str],
     ) -> dict[str, str]:
         """Save source pixels for each nonempty class against a transparent background."""
+        import cv2
+
         parts = {}
+        target = folder / "parts"
+        source = None
         for label, mask in masks.items():
             if not mask.any():
                 continue
+            if source is None:
+                target.mkdir()
+                source = cv2.cvtColor(image, cv2.COLOR_BGR2BGRA)
             name = Path(paths[label]).name
-            part = np.zeros((*mask.shape, 4), dtype=np.uint8)
-            part[mask, :3] = image[mask]
-            part[mask, 3] = 255
-            target = folder / "parts"
-            target.mkdir(exist_ok=True)
+            part = cv2.copyTo(source, mask.view(np.uint8))
             write_image(target / name, part)
             parts[label] = f"{relative}/parts/{name}"
         return parts
