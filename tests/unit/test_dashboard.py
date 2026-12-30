@@ -9,6 +9,8 @@ from threading import Event, Thread
 import numpy as np
 import pytest
 
+from src.detection.live_video_reader import LiveSource
+from src.pipeline.configuration import LIVE_RETENTION_OFF
 from src.pipeline.dashboard import MAX_UPLOAD, DashboardHandler, JobManager, model_status
 from src.pipeline.video_runner import ModelPaths, RunOptions
 from tests.fixtures.dashboard_http import credentials, request, serve_dashboard
@@ -61,6 +63,68 @@ def test_upload_run_cancel_and_range_download(service):
     code, info, body = request(service, "GET", f"/artifacts/{key}/annotated.mp4", headers=ranged)
     assert code == 206 and body == b"2345" and info["Content-Type"] == "video/mp4"
     assert request(service, "GET", f"/artifacts/{key}/../../secret", headers=headers)[0] == 404
+
+
+def test_live_dashboard_requires_an_explicit_action_and_restarts(tmp_path, monkeypatch):
+    class CaptureRunner:
+        def __init__(self):
+            self.started = Event()
+            self.options = []
+
+        def run(self, video, root, options, emit, cancel, *, preview_store=None):
+            assert isinstance(video, LiveSource)
+            root.mkdir()
+            (root / "report.json").write_text("{}", encoding="utf-8")
+            self.options.append(options)
+            emit({"source_kind": video.kind, "source_state": "connected"})
+            preview_store.publish(0, np.zeros((16, 16, 3), dtype=np.uint8))
+            self.started.set()
+            assert cancel.wait(5)
+            return {"state": "cancelled", "source_state": "stopped"}
+
+    runner = CaptureRunner()
+    manager = JobManager(tmp_path, runner)
+    monkeypatch.setattr("src.pipeline.dashboard.MAX_LIVE_JOBS", 1)
+    with serve_dashboard(manager) as server:
+        headers = credentials(server)
+        assert not runner.options
+        for data in (
+            {"source": {"type": "camera", "index": -1}},
+            {"source": {"type": "stream", "url": "file:///private.mp4"}},
+            {"source": {"type": "camera", "index": 0}, "upload_id": "other"},
+        ):
+            assert request(server, "POST", "/api/jobs", json.dumps(data), headers)[0] == 400
+        keys = []
+        for source in (
+            {"type": "camera", "index": 0},
+            {"type": "stream", "url": "rtsp://operator:secret@example.invalid/video"},
+        ):
+            runner.started.clear()
+            body = json.dumps({"source": source, "preset": "full_export", "preview": True})
+            assert request(server, "POST", "/api/jobs", body)[0] == 403
+            code, _, payload = request(server, "POST", "/api/jobs", body, headers)
+            assert code == 202
+            key = json.loads(payload)["id"]
+            keys.append(key)
+            assert runner.started.wait(5)
+            status, _, snapshot = request(server, "GET", f"/api/jobs/{key}", headers=headers)
+            assert status == 200 and json.loads(snapshot)["source_state"] == "connected"
+            assert b"secret" not in snapshot and b"example.invalid" not in snapshot
+            assert (
+                request(server, "GET", f"/artifacts/{key}/preview.jpg", headers=headers)[0] == 200
+            )
+            assert request(server, "POST", f"/api/jobs/{key}/cancel", "{}", headers)[0] == 200
+            manager.thread.join(5)
+            assert not manager.thread.is_alive()
+            assert manager.snapshot(key)["source_state"] == "stopped"
+        assert len(manager.jobs) == 1
+        assert request(server, "GET", f"/api/jobs/{keys[0]}", headers=headers)[0] == 404
+        assert (tmp_path / keys[0] / "report.json").is_file()
+        assert all(
+            not getattr(options, field)
+            for options in runner.options
+            for field in LIVE_RETENTION_OFF
+        )
 
 
 def test_uploaded_video_is_removed_on_cancel_when_retention_disabled(tmp_path):

@@ -6,6 +6,15 @@ from pathlib import Path
 
 import yaml
 
+LIVE_RETENTION_OFF = {
+    "export_video": False,
+    "save_masks": False,
+    "save_crops": False,
+    "save_overlays": False,
+    "save_preview": False,
+    "retain_uploads": False,
+}
+
 
 @dataclass(frozen=True)
 class RunOptions:
@@ -42,8 +51,25 @@ class RunOptions:
     draw_boxes: bool = True
     draw_masks: bool = True
     mask_opacity: float = 0.55
+    live_open_timeout: float = 8.0
+    live_read_timeout: float = 5.0
+    live_reconnect_attempts: int = 2
+    live_fallback_fps: float = 30.0
 
     def __post_init__(self) -> None:
+        for value in (self.live_open_timeout, self.live_read_timeout):
+            if type(value) not in (int, float) or not 0.1 <= value <= 60:
+                raise ValueError("Live open and read timeouts must be between 0.1 and 60 seconds.")
+        if (
+            type(self.live_reconnect_attempts) is not int
+            or not 0 <= self.live_reconnect_attempts <= 10
+        ):
+            raise ValueError("Live reconnect attempts must be an integer between 0 and 10.")
+        if (
+            type(self.live_fallback_fps) not in (int, float)
+            or not 1 <= self.live_fallback_fps <= 120
+        ):
+            raise ValueError("Live fallback FPS must be between 1 and 120.")
         if self.max_frames is not None and (
             type(self.max_frames) is not int or not 1 <= self.max_frames <= 20000
         ):
@@ -125,7 +151,7 @@ class RunOptions:
             raise ValueError("Pipeline configuration must be a mapping")
         defaults = cls()
         sections: dict[str, dict] = {}
-        for name in ("detection", "tracking", "buffer", "fashion", "pipeline", "storage"):
+        for name in ("detection", "tracking", "buffer", "fashion", "pipeline", "storage", "live"):
             section = config.get(name, {})
             if not isinstance(section, dict):
                 raise ValueError(f"Configuration section {name} must be a mapping")
@@ -133,6 +159,7 @@ class RunOptions:
         detection, tracking = sections["detection"], sections["tracking"]
         buffer, fashion, pipeline = sections["buffer"], sections["fashion"], sections["pipeline"]
         storage = sections["storage"]
+        live = sections["live"]
         if type(pipeline.get("workers", 3)) is not int or pipeline.get("workers", 3) != 3:
             raise ValueError("The threaded pipeline requires three workers")
         if tracking.get("algorithm", "bytetrack") != "bytetrack":
@@ -175,6 +202,12 @@ class RunOptions:
             draw_boxes=pipeline.get("draw_boxes", defaults.draw_boxes),
             draw_masks=pipeline.get("draw_masks", defaults.draw_masks),
             mask_opacity=pipeline.get("mask_opacity", defaults.mask_opacity),
+            live_open_timeout=live.get("open_timeout", defaults.live_open_timeout),
+            live_read_timeout=live.get("read_timeout", defaults.live_read_timeout),
+            live_reconnect_attempts=live.get(
+                "reconnect_attempts", defaults.live_reconnect_attempts
+            ),
+            live_fallback_fps=live.get("fallback_fps", defaults.live_fallback_fps),
         )
 
 
