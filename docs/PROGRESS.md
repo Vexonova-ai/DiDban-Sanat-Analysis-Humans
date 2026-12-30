@@ -1496,3 +1496,25 @@ qualification remain open. No release or remote repository action was taken.
 The final local checkpoint follows Phase 4 commit `5a3cb13` and uses the subject
 `docs(release): record final acceptance and usage`. Local reports and screenshots
 remain in ignored `outputs/phase5-acceptance/`.
+
+## Feature release checkpoint - Per-person artifacts and semantic filenames
+
+- Confirmed identities use `records/<person_id>/<source_frame>/` for observation
+  metadata and retained images. The shared runner continues to select one source crop
+  per identity. Storage rejects duplicate observations and rolls back incomplete batches.
+- The existing parsing masks produce indexed parsing PNGs, semantic binary masks, and
+  transparent part PNGs. Part PNGs require both crop and mask retention. Confirmed
+  people retain metadata when parsing or image retention is disabled. See the
+  [storage layout and provenance conventions](storage.md#per-person-artifacts).
+- `persons.json` indexes observation metadata by person and source frame. Existing
+  JSONL records, CSV columns, and ZIP exports resolve the new relative paths. The
+  dashboard gallery can still serve earlier flat JPEGs and the new nested JPEGs.
+- The lightweight pytest suite passed 568 tests with eight expected skips and 100%
+  `src.core` coverage. All three offline pretrained integration cases passed,
+  including the CPU and CUDA sample runs. Ruff lint and format, dashboard JavaScript
+  syntax, and Git whitespace checks passed.
+- Confirmed sources do not carry a detector confidence score. JSON retains confidence
+  values supplied by the parsing result. Part and parsing PNGs add encoding and archive
+  work when retained. This checkpoint did not measure comparative throughput.
+
+The dashboard artifact explorer and live capture are separate feature tasks.

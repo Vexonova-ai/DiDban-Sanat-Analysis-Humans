@@ -63,6 +63,24 @@ def test_upload_run_cancel_and_range_download(service):
     assert request(service, "GET", f"/artifacts/{key}/../../secret", headers=headers)[0] == 404
 
 
+def test_person_gallery_serves_nested_and_legacy_jpegs(service):
+    key = "a" * 32
+    service.manager.jobs[key] = {"state": "completed"}
+    for path in ("records/1/0/person.jpg", "records/1/0/person-overlay.jpg", "person-1.jpg"):
+        image = service.manager.root / key / path
+        image.parent.mkdir(parents=True, exist_ok=True)
+        image.write_bytes(b"retained image")
+        code, headers, body = request(
+            service, "GET", f"/artifacts/{key}/{path}", headers=credentials(service)
+        )
+        assert code == 200 and headers["Content-Type"] == "image/jpeg" and body == b"retained image"
+    for path in ("records/1/0/person.json", "records/1/0/../0/person.jpg"):
+        assert (
+            request(service, "GET", f"/artifacts/{key}/{path}", headers=credentials(service))[0]
+            == 404
+        )
+
+
 def test_uploaded_video_is_removed_on_cancel_when_retention_disabled(tmp_path):
     manager = JobManager(tmp_path, ControlledRunner(), RunOptions(retain_uploads=False))
     with serve_dashboard(manager) as server:

@@ -14,7 +14,13 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 import numpy as np
 
 from src.core.exceptions import PipelineError
-from src.core.schemas import ConfirmedPerson, DetectionPacket, FrameData, TrackedPerson
+from src.core.schemas import (
+    ConfirmedPerson,
+    DetectionPacket,
+    FashionResult,
+    FrameData,
+    TrackedPerson,
+)
 from src.pipeline.configuration import RunOptions, resolve_device
 from src.pipeline.preview import PreviewStore
 from src.pipeline.profiling import RunProfiler
@@ -408,6 +414,24 @@ class VideoRunner:
             tracked_frames += 1
             return packet.frame, tracks, confirmed
 
+        def save_observation(
+            person: ConfirmedPerson, frame_id: int, parsed: FashionResult | None
+        ) -> dict:
+            with profiler.measure("storage") if profiler else nullcontext():
+                result = storage.save_person(
+                    parsed,
+                    person,
+                    frame_id,
+                    save_crop=options.save_crops,
+                    save_overlay=options.save_overlays,
+                    mask_opacity=options.mask_opacity,
+                )
+                if parsed is None:
+                    session.record_artifacts(result)
+                else:
+                    session.analyze(result)
+                return result
+
         threaded = options.execution_mode == "threaded"
         transport = (
             staged_frames(detect_frames, track_frame, cancel, options.queue_size, profiler=profiler)
@@ -434,34 +458,27 @@ class VideoRunner:
                     current_masks = []
                     for person in confirmed:
                         session.confirm(person, frame, tracks)
-                        if fashion is None:
-                            gallery.append(
-                                {
-                                    "person_id": person.person_id,
-                                    **session.people[person.person_id]["confirmation"],
-                                }
-                            )
-                            continue
-                        with (
-                            profiler.measure("fashion", inference=True)
-                            if profiler
-                            else nullcontext()
-                        ):
-                            parsed = fashion.predict(person)
-                        with profiler.measure("storage") if profiler else nullcontext():
-                            result = storage.save_person(
-                                parsed,
-                                person,
-                                frame.frame_id,
-                                save_crop=options.save_crops,
-                                save_overlay=options.save_overlays,
-                                mask_opacity=options.mask_opacity,
-                            )
-                            session.analyze(result)
+                        parsed = None
+                        try:
+                            if fashion is not None:
+                                with (
+                                    profiler.measure("fashion", inference=True)
+                                    if profiler
+                                    else nullcontext()
+                                ):
+                                    parsed = fashion.predict(person)
+                        except Exception as error:
+                            try:
+                                save_observation(person, frame.frame_id, None)
+                            except Exception as storage_error:
+                                error.add_note(f"Could not save the selected crop: {storage_error}")
+                            raise
+                        result = save_observation(person, frame.frame_id, parsed)
+                        gallery.append(result)
+                        if parsed is not None:
                             results.append(result)
-                            gallery.append(result)
-                        if person.frame_id == frame.frame_id:
-                            current_masks.append(parsed)
+                            if person.frame_id == frame.frame_id:
+                                current_masks.append(parsed)
                     preview_due = preview_store is not None and preview_store.due(
                         options.preview_fps
                     )
