@@ -84,6 +84,28 @@ details { border-top:1px solid var(--line); padding-top:12px; } summary { cursor
 .chip { display:inline-flex; align-items:center; gap:5px; padding:5px 7px; border:1px solid var(--line); background:var(--surface); border-radius:5px; font-size:12px; overflow-wrap:anywhere; }
 .swatch { width:10px; height:10px; border-radius:50%; border:1px solid #6f8192; flex-shrink:0; }
 .gallery { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(205px,100%),1fr)); gap:12px; }
+.explorer>summary { cursor:pointer; padding:14px 16px; font-size:16px; font-weight:700; }
+.explorer[open]>summary { border-bottom:1px solid var(--line); }
+.explorer-layout { display:grid; grid-template-columns:minmax(155px,1fr) minmax(0,2.4fr); gap:16px; }
+.explorer-layout>* { min-width:0; }
+.explorer-people { display:grid; gap:5px; }
+.explorer-people button { text-align:left; }
+.explorer-people button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); }
+.explorer-thumbnails { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr)); gap:10px; }
+.explorer-thumb { margin:0; min-width:0; overflow-wrap:anywhere; }
+.explorer-thumb button { width:100%; padding:0; overflow:hidden; background:#0b141e; }
+.explorer-thumb img { display:block; width:100%; height:130px; object-fit:contain; }
+.explorer-thumb figcaption { margin:4px 0; }
+.explorer-tree, .explorer-tree ul { margin:4px 0; padding-left:16px; overflow-wrap:anywhere; }
+.explorer-tree button { text-align:left; max-width:100%; overflow-wrap:anywhere; }
+.explorer-fields { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:5px 10px; margin:9px 0; overflow-wrap:anywhere; }
+.explorer-fields dd { margin:0; }
+.explorer-fields dt { color:var(--muted); }
+.explorer-detail details { overflow-wrap:anywhere; }
+.explorer-dialog { max-width:min(94vw,1100px); max-height:90vh; color:inherit; background:#0e1723; border:1px solid var(--line); border-radius:12px; }
+.explorer-dialog::backdrop { background:#000b; }
+.explorer-dialog img { display:block; max-width:100%; max-height:72vh; object-fit:contain; margin:auto; }
+@media(max-width:680px) { .explorer-layout { grid-template-columns:minmax(0,1fr); } }
 .person { border:1px solid var(--line); border-radius:8px; overflow:hidden; display:grid; align-content:start; background:#0e1723; }
 .person img { width:100%; height:190px; object-fit:contain; background:#070d15; }
 .person .body { display:grid; gap:10px; padding:13px; } .person .provenance { border-top:1px solid var(--line); padding-top:8px; display:grid; gap:4px; } .person details .chips { margin-top:8px; } .legend-dot { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:5px; } .preset-note { line-height:1.55; padding:10px; background:var(--surface); border-radius:6px; } .track-legend { display:flex; flex-wrap:wrap; gap:12px; padding:8px 16px; border-top:1px solid var(--line); color:var(--muted); font-size:12px; } .person button { font-size:12px; margin:7px; }
@@ -118,6 +140,23 @@ footer { text-align:center; color:var(--muted); font-size:12px; padding:24px 12p
 <section class="panel"><div class="panel-heading"><h2>Pipeline monitoring</h2><span class="muted" id="pipelineMode">Waiting for analysis</span></div><div class="body stack"><div class="pipeline"><div class="stage"><strong>Decode &amp; detect</strong><span class="mono" id="detectionTime">— ms / call</span><small id="detectionCalls">—</small></div><div class="stage"><strong>Track &amp; confirm</strong><span class="mono" id="trackingTime">— ms / call</span><small id="trackingCalls">—</small></div><div class="stage"><strong>Fashion &amp; output</strong><span class="mono" id="fashionTime">— ms / person</span><small id="renderTime">Render: —</small></div></div><div class="queues"><div class="queue"><div class="row"><span>Detection → tracking</span><span id="queueDetection" class="mono">—</span></div><div class="track"><div class="fill" id="queueDetectionBar"></div></div><small id="queueDetectionPeak">Peak: —</small></div><div class="queue"><div class="row"><span>Tracking → output</span><span id="queueTracking" class="mono">—</span></div><div class="track"><div class="fill" id="queueTrackingBar"></div></div><small id="queueTrackingPeak">Peak: —</small></div></div><small>Mean host-observed stage time. Frame latency includes queue waits. Live GPU timing uses normal execution without per-call synchronization.</small></div></section>
 <section class="panel" id="analytics"><div class="panel-heading"><h2>Clothing analytics</h2><span id="analyticsCount" class="muted">— analyzed</span></div><div class="body analytics"><div><h3>Category prevalence</h3><div id="categoryBars" class="bars"><p class="empty">Awaiting clothing results.</p></div></div><div><h3>Dominant garment colors</h3><div id="colorCounts" class="colors"><p class="empty">Awaiting clothing results.</p></div></div><small>Prevalence uses analyzed session identities. Garments count as present when they cover at least 1% of the selected crop. Smaller predicted regions remain visible in segmentation details. Colors are approximate.</small></div></section>
 <section class="panel"><div class="panel-heading"><h2>Anonymous person gallery</h2><span class="badge" id="resultsCount">0 confirmed</span></div><div class="body"><p class="empty" id="resultsEmpty">Confirmed identities appear here after sufficient valid tracked observations.</p><div id="resultsGrid" class="gallery"></div><small id="galleryNote" hidden>Each card records the selected source frame and confirmation frame.</small></div></section>
+<details class="panel explorer" id="personExplorer"><summary>Person Explorer</summary>
+  <div class="body stack">
+    <label class="field">Session<select id="explorerSession"><option value="">Choose a session</option></select></label>
+    <div class="row"><small id="explorerSessionsStatus" role="status"></small><div class="buttons"><button id="explorerSessionsMore" hidden>More sessions</button><button id="explorerRefresh">Refresh sessions</button></div></div>
+    <div class="explorer-layout">
+      <div class="stack">
+        <label class="field">Person ID<input id="explorerQuery" type="search" inputmode="numeric" maxlength="32"></label>
+        <label class="field">Semantic category<select id="explorerCategory"><option value="">All categories</option></select></label>
+        <small id="explorerPeopleStatus" role="status">Choose a session to list people.</small>
+        <div class="explorer-people" id="explorerPeople" aria-label="People in selected session"></div>
+        <div class="row" id="explorerPaging" hidden><button id="explorerPrev" aria-label="Previous people">Previous</button><small id="explorerPageLabel"></small><button id="explorerNext" aria-label="Next people">Next</button></div>
+      </div>
+      <div class="stack explorer-detail" id="explorerDetail" aria-live="polite"><p class="empty">Select a person to view artifacts.</p></div>
+    </div>
+  </div>
+</details>
+<dialog id="explorerImageDialog" class="explorer-dialog" aria-labelledby="explorerImageTitle"><div class="row"><h3 id="explorerImageTitle"></h3><button id="explorerCloseImage">Close</button></div><p id="explorerImageStatus" role="status"></p><img id="explorerFullImage" alt=""></dialog>
 </div>
 <div class="column controls">
 <section class="panel"><div class="panel-heading"><h2>Analysis controls</h2><button id="replaceButton">Choose video</button></div><div class="body stack"><label class="field">Processing preset<select id="preset"><option value="performance">Performance Mode</option><option value="visual">Visual Analysis Mode</option><option value="full_export">Full Export Mode</option><option value="custom">Custom settings</option></select></label><small class="preset-note" id="presetNote">Metadata only with optional lightweight preview. Prioritizes throughput.</small><label class="field">Compute device<select id="device"><option value="auto">Auto (GPU if available)</option><option value="cpu">CPU</option><option value="cuda">CUDA GPU</option></select></label><small>Auto uses CUDA when available. FP32 is the validated precision.</small><label class="field">Output width<select id="outputWidth"><option value="1280">1280 px</option><option value="640">640 px</option><option value="1920">1920 px</option><option value="0">Original resolution</option></select></label><small>Limits exported video size independently of preview resolution.</small><label class="field">Frame limit<input id="maxFrames" type="number" min="1" max="20000" value="300" required></label><details><summary>Preview, export and image retention</summary><div class="stack"><label class="field">Preview longest side (px)<input id="previewMaxSide" type="number" min="160" max="1920" value="960" required></label><label class="field">Preview update rate (FPS)<input id="previewFps" type="number" min="0" max="10" step="0.5" value="2" required></label><small>Preview rates above 2 FPS increase image encoding and polling. Zero disables live preview.</small><label class="check"><input type="checkbox" id="draw_boxes">Draw track boxes and ID labels</label><label class="check"><input type="checkbox" id="draw_masks">Draw current-frame masks</label><label class="field">Mask opacity (0–1)<input id="maskOpacity" type="number" value="0.55" min="0" max="1" step="0.05" required></label><label class="check"><input type="checkbox" id="export_video">Save annotated video</label><label class="field">Video format<select id="videoFormat"><option value="mp4">MP4 · H.264</option><option value="webm">WebM · VP8</option><option value="avi">AVI · MJPEG</option></select></label><label class="field">Encoder<select id="videoEncoder"><option value="auto">Auto (runtime probe)</option><option value="software">Software</option><option value="nvenc">NVIDIA NVENC (MP4)</option><option value="opencv">OpenCV</option></select></label><small id="encoderNote">Auto probes compatible backends. Video export adds encoding and final verification time.</small><label class="check"><input type="checkbox" id="save_crops">Save source crops</label><label class="check"><input type="checkbox" id="save_overlays">Save segmentation overlays</label><label class="check"><input type="checkbox" id="save_masks">Save garment masks</label><label class="check"><input type="checkbox" id="save_preview">Keep final preview</label><label class="check"><input type="checkbox" id="retain_uploads">Retain uploaded video</label><small>Structured JSON and CSV reports are always available. Retain private images only when needed.</small></div></details><div class="buttons"><button class="primary" id="runButton" disabled>Run analysis</button><button class="danger" id="stopButton" hidden>Cancel analysis</button></div><small id="settingsNote">Anonymous IDs are scoped to one video session.</small></div></section>
@@ -127,6 +166,7 @@ footer { text-align:center; color:var(--muted); font-size:12px; padding:24px 12p
 </div></div>
 <footer>Local inference · Anonymous video-session identities · Accuracy requires labeled footage</footer>
 </main>
+<script src="/person_explorer.js"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -242,6 +282,7 @@ async function refreshPreview() {
 function resetSession() {
   clearTimeout(timer);
   job = null; latest = null; galleryCount = 0; cancelPending = false;
+  personExplorer.update(null);
   firstPreviewDisplay = lastPreviewDisplay = null; displayedPreviews = 0; lastDisplayVersion = -1; show('completedDownload',false);
   aggregateKey = ''; exportKey = ''; gpuKey = '';
   localStorage.removeItem('didban-job');
@@ -457,6 +498,7 @@ function renderExports(state) {
 }
 function render(state) {
   latest = state;
+  personExplorer.update(state);
   if (!file && state.options) { applySettings(state.options); $('preset').value=matchPreset(state.options); }
   renderMetrics(state); drawGallery(state); renderAnalytics(state.aggregates);
   renderResources(state.resources || {}); renderExports(state);
@@ -560,6 +602,11 @@ $('stopButton').onclick = async () => {
   } catch (error) { message(error.message); cancelPending=false; $('stopButton').disabled=false; }
 };
 document.addEventListener('visibilitychange',() => { if (!document.hidden) refreshPreview(); });
+const personExplorer = globalThis.startPersonExplorer?.(api, key => {
+  if (job) return;
+  job = key; setBusy(true); show('progressPanel',true); selectView('analysis'); poll();
+}) ?? {update() {}};
+if (!globalThis.startPersonExplorer) put('explorerSessionsStatus','Person Explorer could not load. Reload the dashboard to retry.');
 function applySettings(options) {
   Object.entries(settingIds).forEach(([name,id])=>{if (options[name] !== undefined && options[name] !== null) $(id).value=options[name];});
   switches.forEach(name=>{if (typeof options[name] === 'boolean') $(name).checked=options[name];});

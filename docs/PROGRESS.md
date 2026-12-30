@@ -1496,3 +1496,23 @@ qualification remain open. No release or remote repository action was taken.
 The final local checkpoint follows Phase 4 commit `5a3cb13` and uses the subject
 `docs(release): record final acceptance and usage`. Local reports and screenshots
 remain in ignored `outputs/phase5-acceptance/`.
+
+## Feature release checkpoint - Dashboard Person Explorer
+
+- The dashboard lists active and saved sessions from its configured output root and
+  pages and filters anonymous IDs within the selected session. The active list refreshes
+  when the existing dashboard poll publishes a gallery revision. Initial discovery and
+  explicit refresh are the only scans of the output root.
+- Person views show available source metadata, attributes, and declared artifacts.
+  Thumbnails load on demand, while the image viewer and per-person ZIP use the original
+  stored files. The archive retains their session-relative paths. File resolution rejects
+  traversal, cross-person paths, and symlinks.
+- The explorer reads the existing person manifest and older dashboard reports. The nested
+  storage layout from PR 25 is supported by synthetic contract tests and a local browser
+  fixture. Producing new indexed parsing masks and part images depends on that storage PR.
+- The lightweight pytest suite passed 567 tests with eight expected skips and 100%
+  `src.core` coverage. Both Node behavior tests, Ruff lint and format, and Git whitespace
+  checks passed. Browser checks at 1,280 px and 390 px exercised thumbnails, the original
+  image viewer, combined filters, and missing-mask handling.
+
+The next checkpoint is integration and regression qualification of the release features.
