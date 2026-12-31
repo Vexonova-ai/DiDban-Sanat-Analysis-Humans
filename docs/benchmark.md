@@ -158,3 +158,105 @@ The benchmark report contains no person crop or embedding data. Keep benchmark i
 and reports outside Git. Ctrl+C requests cooperative cancellation and retains the
 available trial report. Exit codes are 0 for completion, 130 for cancellation, 2 for
 invalid arguments, and 1 for runtime failure.
+
+## Live preview and detector precision qualification
+
+Issue #30 uses the consolidated candidate at `bb91ebc` as the baseline. All
+measurements used the same local RTX 4050 Laptop GPU, CUDA PyTorch 2.9.0,
+YOLOv8n at 640, OSNet and cached SegFormer weights, and three ordered stages.
+The dashboard and pipeline ran on Windows with Python 3.12.
+
+### Method
+
+Use the same local video and camera for each build. Start the dashboard with
+`uv run --no-sync python -m scripts.dashboard`. Use an isolated output directory.
+For each configuration run a 60-frame warm-up, then three successive trials
+on the same server. Exclude the warm-up. The local comparison harness in
+ignored outputs timed the existing runner and captured its detailed profiler
+report at return. No user media or run outputs are tracked.
+
+- For file trials select CUDA, Full Export, AVI, 1280 output width, preview at
+  960 and 2 FPS, 300 frames, crops, masks, overlays and final preview enabled.
+  Use the same 2560 by 1440 source with 401 frames at 30 FPS. The limit covers
+  ten seconds of a 13.37-second video and excludes 101 frames by request.
+  Repeat with FP16 selected for detection only. The remaining stages use FP32.
+- For live trials select local camera 0, CUDA, 180 frames, 640 preview side,
+  all media retention off, and a 2 FPS ceiling. Repeat on the candidate with
+  a 30 FPS ceiling. The camera scene and device clocks vary between trials.
+  The three live groups saw 0–1 confirmed people per trial. One preliminary
+  camera open timed out. The benchmark harness subsequently confined its
+  heavy model imports to the parent process on Windows.
+- Record load events on the Chrome preview image and match the returned
+  source frame ID to the capture worker's monotonic timestamp immediately
+  after OpenCV read. Convert to the local wall clock in the reader and
+  sample the browser clock on the second animation callback after image load.
+  This estimates read completion to a browser paint opportunity. Camera
+  exposure, driver buffering and physical panel delay are outside this metric.
+  Preview FPS uses the intervals between these callbacks. Inspect the resource
+  timing entries for JSON and JPEG requests. Sample dashboard resource
+  snapshots every 500 ms and deduplicate by sampler sequence number.
+- Values below are medians of three trial statistics. Pipeline latency spans
+  the start of decode through consumer completion. Queue time sums the two
+  mean packet residence times per trial. Processing FPS excludes startup and
+  finalization. All measured file exports played at 30 FPS. All 15 measured
+  runs completed with zero application skips or abandoned frames.
+
+| Workload | Processing FPS | Chrome FPS | Mean display age ms | Pipeline mean / P50 / P95 / P99 ms | Queue ms |
+| --- | ---: | ---: | ---: | --- | ---: |
+| Baseline file | 11.33 | 1.43 | — | 546 / 499 / 1330 / 2033 | 357.83 |
+| FP32 file | 12.49 | 1.54 | — | 572 / 518 / 1467 / 1999 | 395.75 |
+| FP16 detector file | 13.23 | 1.46 | — | 531 / 459 / 1512 / 2221 | 359.71 |
+| Baseline camera, 2 FPS cap | 27.67 | 1.79 | 194 | 38 / 21 / 104 / 117 | 0.28 |
+| FP32 camera, 2 FPS cap | 21.22 | 1.85 | 120 | 59 / 43 / 135 / 382 | 3.17 |
+| FP32 camera, 30 FPS cap | 20.36 | 18.26 | 76 | 52 / 48 / 90 / 275 | 1.46 |
+
+| Workload | Mean system CPU | Mean physical GPU | Peak physical VRAM MiB | Peak process RSS MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline file | 34.6% | 19.1% | 1950 | 1883 |
+| FP32 file | 31.6% | 25.2% | 1952 | 1963 |
+| FP16 detector file | 35.4% | 22.2% | 1966 | 1314 |
+| Baseline camera | 23.9% | 10.4% | 1950 | 941 |
+| FP32 camera, 2 FPS cap | 35.1% | 22.4% | 1985 | 678 |
+| FP32 camera, 30 FPS cap | 28.7% | 24.0% | 1954 | 1537 |
+
+### Findings and decisions
+
+- The old viewer fetched JPEGs after status polls at 500 ms intervals.
+  Physical webcam JPEG generation took about 1 ms at baseline. With the new
+  one-request-at-a-time wait for a newer frame, the fast runs delivered
+  109–179 previews per 180 frames, averaging roughly 33 KB per JPEG in
+  the median trial. The browser reached 15.58–21.67 FPS and mean display
+  age ranged from 68 to 85 ms. Measured live processing throughput decreased.
+  Host-observed camera YOLO inference rose from 7.7 to 31.4 ms per call.
+  The timing variation prevents attributing that change to one code change.
+  The cap of one waiting packet per live queue limits backlog during stalls.
+  The existing pull-based shared capture slot and ordered tracker remain intact.
+- Offline baseline decode averaged 16.7 ms and detection 68.4 ms per frame,
+  including 4.8 ms predictor preprocessing and 38.9 ms host-observed forward
+  calls. The 50.3 ms tracking stage included 5.5 ms ByteTrack updates and
+  110 OSNet calls at 111.7 ms per call across 300 frames. There were six
+  SegFormer calls at 206 ms each. Overlapping stage durations cannot be added
+  to infer throughput. Queue residency dominates file latency. Removing an
+  unnecessary owned-model frame copy saved a measured 1.9–2.0 ms of isolated
+  copy work per frame. Injected adapters still receive independent images.
+- A separate instrumented diagnostic used 15 warm-up frames and three windows
+  of 30 detections and 10 OSNet calls. Each window recorded 180 Ultralytics
+  synchronization calls (8–28 ms total), 40 observed host-to-device calls
+  (18–30 ms) and 40 device-to-host calls (5–10 ms). These are host call times
+  including waits. The application already transfers boxes in one batch and
+  uses inference mode for ReID and parsing. Model warm-up is cached by
+  device and precision. No global CUDA synchronization was added.
+- Rendering averaged 15.3 ms, AVI submission 20.5 ms and preview JPEG work
+  41.2 ms per publication at baseline. Six storage calls at about 107 ms each
+  consumed around 2.4% of baseline processing time. The archive is assembled
+  once during finalization. Retain synchronous observation commits and existing
+  rollback guarantees. No sustained disk backlog was established.
+- All FP32 trials reproduced six person records, 1,617 tracked observations
+  and all 124 retained JPG/PNG files byte for byte. ZIP integrity and manifest
+  entries passed. FP16 preserved IDs and selected source frames, with mean
+  source-aligned box IoU 0.991 and mean class-mask IoU 0.880 over 53 masks
+  (minimum 0.254). Two shoe attributes changed. Keep FP32 for reference
+  outputs. These are agreement checks on unlabeled footage.
+- The offline 30 FPS target remains open. Further work needs a longer
+  controlled soak, comparable camera content, GPU kernel traces and labeled
+  accuracy evaluation. This run did not qualify external RTSP or HTTPS sources.

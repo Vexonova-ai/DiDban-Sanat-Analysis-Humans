@@ -45,7 +45,13 @@ The dashboard opens the source only after that action. **Stop live analysis** ca
 the capture. The Analysis tab uses the existing local JPEG preview and shows the
 connection state, delivered capture FPS, processing FPS, and any source error.
 
-Live selection enables a 2 FPS preview and clears image and video retention settings.
+Live selection sets a 30 FPS preview ceiling and clears image and video retention settings.
+The actual rate depends on capture, processing and browser delivery. Set the preview
+rate to zero to disable it. The live reader requests one frame per read and the two
+worker queues each hold at most one waiting packet by default. Set `live.queue_size`
+to adjust this bound up to `pipeline.queue_size`. A slow consumer applies backpressure.
+Every delivered frame retains its order. A capture driver or network source can
+buffer or lose frames before OpenCV returns them, outside the application counters.
 Choose retention explicitly in Analysis controls if you need saved images or video.
 The browser clears the stream URL after starting the job. The server keeps it out of
 status, reports, and capture diagnostics. Structured results remain local.
@@ -96,7 +102,7 @@ increase processing time and disk usage. Choose WebM, AVI or MP4 and the
 automatic, software, OpenCV or explicit NVENC encoder as appropriate.
 Explicit NVENC requires MP4 and a compatible standalone FFmpeg executable.
 Configure its path using `storage.ffmpeg_path`; auto selection probes runtime
-availability. The configured FP32 inference behavior and model settings
+availability. The configured detector precision and model settings
 are shared across presets.
 
 The individual retention switches apply independently. Structured metadata
@@ -235,7 +241,11 @@ The local model filenames and OSNet architecture remain selectable using the exi
 dashboard command-line flags. The SegFormer checkpoint remains pinned to the documented
 revision. Image retention switches are active; model-name and output directory entries
 remain reference values, with checkpoint and output paths selected by launcher flags.
-Current processing uses FP32 model inference; FP16 is not enabled.
+FP32 is the default. Detector precision also accepts experimental FP16 on CUDA
+devices with compute capability 7.0 or newer. OSNet and SegFormer use FP32.
+CPU and unsupported GPUs use FP32. A runtime error during FP16 prediction triggers
+a fresh FP32 checkpoint load and one retry on the same frame. The report records
+the requested detector precision, effective precision and runtime model dtypes.
 
 ## Local artifacts and access
 
@@ -277,8 +287,10 @@ Live preview uses a latest-only JPEG held in memory (960 pixels on the longest s
 by default and at most 2 MiB of encoded data). Preview size and publication rate are
 configurable in the existing analysis controls. The dashboard serves it through the existing authenticated
 `preview.jpg` artifact URL. Status includes `preview_frame`, the zero-based source frame
-of the last successful preview. The browser requests a new image only when that frame
-changes. A slow HTTP reader retains its immutable image while processing continues.
+of the last successful preview. During analysis the browser supplies `?after=N`
+with the most recently displayed frame ID, starting at -1. The server waits up to
+750 ms for a newer snapshot and returns HTTP 204 on timeout. A slow HTTP reader
+retains its immutable image while processing continues.
 If encoding fails, progress displays a warning and the previous preview remains available.
 The request uses the reported version, then reads the actual source frame from
 `X-Preview-Frame`. The browser makes at most one preview request at a time and skips
@@ -288,8 +300,7 @@ status requests. The backend renders and encodes a live preview only when that
 lease is active and the configured wall-clock publication interval has elapsed.
 A hidden or disconnected viewer stops renewing its lease and preview work ceases
 when the lease expires. All analysis frames continue through the ordered pipeline.
-Status polling occurs every 500 ms during visible processing, or at the shorter
-configured preview interval above 2 FPS, every 2.5 seconds in a hidden tab, and
+Status polling occurs every 500 ms during visible processing, every 2.5 seconds in a hidden tab, and
 stops on terminal states. The incremental `gallery_from` query returns only new gallery
 records plus the current status. Refresh starts at offset zero. The original full status
 response remains available without the query.

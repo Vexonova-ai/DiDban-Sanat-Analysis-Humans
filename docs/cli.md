@@ -179,3 +179,11 @@ the richer shared session statistics and results archive.
 ```powershell
 uv run --no-sync python -m scripts.check_tracking data/authorized-video.mp4 --detector-weights weights/yolov8n.pt --reid-weights weights/osnet_x1_0_msmt17.pth
 ```
+
+## Detector precision and live buffering
+
+The CLI and benchmark accept `--detector-precision fp32` (default) or
+`--detector-precision fp16`. The YAML equivalent is `detection.precision`.
+Only YOLO uses the experimental half-precision setting. Validate identity,
+selected observations and mask differences on representative footage before use.
+The [dashboard guide](dashboard.md) describes fallback and live buffering.

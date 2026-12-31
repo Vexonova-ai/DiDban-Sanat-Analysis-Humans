@@ -1656,3 +1656,29 @@ source gate has a separate rollout and verification step.
   process, verify the merged develop head and open the release PR from develop
   to main. Merge into main only after the project leader personally reviews the
   dashboard and explicitly authorizes promotion.
+
+## Live performance checkpoint for issue #30
+
+The [benchmark record](benchmark.md#live-preview-and-detector-precision-qualification)
+compares the consolidated candidate with the performance branch. The baseline has
+401 source frames at 30 FPS in the measured clip. A requested 300-frame prefix
+accounts for ten seconds of the 13.37-second source.
+
+- The dashboard waits for the next available JPEG independently of status updates.
+  Capture remains ordered with a configurable live queue limit and no application
+  frame dropping. Chrome reached a median 18.26 preview FPS and 76 ms estimated
+  capture-read-to-display age. Physical camera processing decreased from 27.67 to
+  20.36 FPS across the short trials. All measured camera runs used metadata-only
+  retention.
+- FP32 file processing reached 12.49 FPS from 11.33 FPS. Mean frame latency rose
+  from 546 to 572 ms. The experiment preserved all 124 retained images and six
+  person records. Keep FP32 as the default. Experimental detector FP16 changed
+  two shoe attributes. The synchronous storage path remains appropriate for
+  the measured workload.
+- Local inference tests passed 654 cases with three skips and four warnings.
+  Lightweight tests passed 607 cases with eight skips. Both reached the shared
+  core coverage gate. Three frontend tests, Ruff lint, format and whitespace
+  checks passed. Local measurements are under ignored `outputs/perf/`.
+- Next steps are protected review following PR #28, longer controlled live runs,
+  authorized network-stream qualification and labeled accuracy evaluation.
+  The offline throughput target remains open.
