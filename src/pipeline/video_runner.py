@@ -226,11 +226,17 @@ class VideoRunner:
                 "error": live.failure,
             }
         device = resolve_device(options.device)
+        half = False
+        if options.detector_precision == "fp16" and device == "cuda":
+            import torch
+
+            half = torch.cuda.get_device_capability() >= (7, 0)
         tracking_mode = "ByteTrack + OSNet" if options.use_reid else "ByteTrack only"
         settings_status = {
             "device": device,
             "requested_device": options.device,
-            "precision": "fp32",
+            "precision": "fp16" if half else "fp32",
+            "requested_detector_precision": options.detector_precision,
             "tracking_mode": tracking_mode,
             "confirmation_frames": options.confirmation_frames,
             "fashion_enabled": options.fashion_enabled,
@@ -242,6 +248,7 @@ class VideoRunner:
         inference_key = (
             self.models,
             device,
+            half,
             options.detector_confidence,
             options.detector_image_size,
             options.use_reid,
@@ -269,6 +276,8 @@ class VideoRunner:
             )
             if cancel.is_set():
                 return cancelled_before_processing
+            if half:
+                detection.detector.half = True
             reid = None
             if options.use_reid:
                 reid = ReIDModel(
@@ -330,6 +339,13 @@ class VideoRunner:
                 warmup_seconds = perf_counter() - warmup_started
                 if profiler is not None:
                     profiler.model_warmup_seconds = warmup_seconds
+
+        def update_precision() -> None:
+            if half and not detection.detector.half and settings_status["precision"] == "fp16":
+                settings_status["precision"] = "fp32"
+                emit({"precision": "fp32"})
+
+        update_precision()
         settings_status["model_cache_warmed"] = self._inference_warmed
         if cancel.is_set():
             return cancelled_before_processing
@@ -429,6 +445,7 @@ class VideoRunner:
                         profiler.measure("detection", inference=True) if profiler else nullcontext()
                     ):
                         packet = detection.process(frame)
+                        update_precision()
                     timings["detection"] += perf_counter() - step
                     detected_frames += 1
                     yield packet
@@ -470,12 +487,13 @@ class VideoRunner:
                 return result
 
         threaded = options.execution_mode == "threaded"
+        capacity = min(options.queue_size, options.live_queue_size) if live else options.queue_size
         transport = (
             staged_frames(
                 detect_frames,
                 track_frame,
                 cancel,
-                options.queue_size,
+                capacity,
                 profiler=profiler,
                 interrupt_source=live.interrupt if live is not None else None,
             )
@@ -719,7 +737,7 @@ class VideoRunner:
             "execution": (
                 "Three stages: detection, tracking, fashion/storage" if threaded else "Sequential"
             ),
-            "queue_capacity": options.queue_size if threaded else 0,
+            "queue_capacity": capacity if threaded else 0,
             "stage_seconds": timings,
             "output_width_limit": options.output_width,
             "phase": {

@@ -74,7 +74,13 @@ def test_yaml_overrides_runtime_settings(tmp_path):
     path.write_text(
         yaml.safe_dump(
             {
-                "detection": {"image_size": 320, "confidence": 0.3, "device": "cpu"},
+                "detection": {
+                    "image_size": 320,
+                    "confidence": 0.3,
+                    "device": "cpu",
+                    "precision": "fp16",
+                },
+                "live": {"queue_size": 2},
                 "tracking": {"use_reid": False, "reid_refresh_frames": 7},
                 "buffer": {
                     "confirmation_frames": 4,
@@ -111,6 +117,8 @@ def test_yaml_overrides_runtime_settings(tmp_path):
         device="cpu",
         detector_image_size=320,
         detector_confidence=0.3,
+        detector_precision="fp16",
+        live_queue_size=2,
         use_reid=False,
         reid_refresh_frames=7,
         confirmation_frames=4,
@@ -156,6 +164,9 @@ def test_yaml_overrides_runtime_settings(tmp_path):
         {"execution_mode": "invalid"},
         {"preview_max_side": 0},
         {"preview_fps": -1},
+        {"preview_fps": 31},
+        {"live_queue_size": 0},
+        {"detector_precision": "int8"},
         {"draw_boxes": 1},
         {"draw_masks": "false"},
         {"mask_opacity": 1.1},

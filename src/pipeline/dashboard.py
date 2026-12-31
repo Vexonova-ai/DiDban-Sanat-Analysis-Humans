@@ -42,6 +42,7 @@ EXPLORER_SCRIPT = STATIC.with_name("person_explorer.js")
 RUN_FIELDS = (
     "max_frames",
     "device",
+    "detector_precision",
     "output_width",
     "export_video",
     "save_masks",
@@ -375,6 +376,15 @@ class JobManager:
                 status.update(preview="preview.jpg", preview_frame=latest.frame_id)
         return status
 
+    def next_preview(self, key: str, after: int) -> PreviewFrame | None:
+        """Renew demand and wait outside the manager lock for a newer frame."""
+        with self.lock:
+            if key != self._preview_job:
+                raise KeyError(key)
+            store = self._preview_store
+        store.request_preview()
+        return store.newer_than(after)
+
     def preview(self, key: str) -> PreviewFrame:
         """Return the active job's latest image, including after it has stopped."""
         with self.lock:
@@ -527,7 +537,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
             ):
                 _, _, key, name = path.split("/", 3)
                 if name == "preview.jpg":
-                    self._preview_response(self.server.manager.preview(key))
+                    after = parse_qs(urlparse(self.path).query, keep_blank_values=True).get("after")
+                    if after is None:
+                        self._preview_response(self.server.manager.preview(key))
+                    elif len(after) != 1 or not re.fullmatch(r"-1|[0-9]{1,9}", after[0]):
+                        self._json({"error": "Invalid preview offset"}, 400)
+                    else:
+                        preview = self.server.manager.next_preview(key, int(after[0]))
+                        if preview is None:
+                            self.send_response(204)
+                            self.end_headers()
+                        else:
+                            self._preview_response(preview)
                 else:
                     state = self.server.manager.state(key)
                     if (

@@ -50,6 +50,7 @@ REPORT_FIELDS = (
     "preview_metrics",
 )
 WORKLOAD_FIELDS = (
+    "precision",
     "frames",
     "decoded_frames",
     "detected_frames",

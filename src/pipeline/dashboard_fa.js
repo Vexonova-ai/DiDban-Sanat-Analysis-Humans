@@ -2,6 +2,7 @@
 (() => {
 'use strict';
 const messages = {
+  "Detector precision": "دقت عددی مدل تشخیص",
   "DiDban | Human analytics|دیدبان ": " تحلیل افراد",
   "Human analytics": "تحلیل افراد",
   "Checking models": "در حال بررسی مدل‌ها",
@@ -109,7 +110,8 @@ const messages = {
   "Compute device": "دستگاه پردازش",
   "Auto (GPU if available)": "خودکار (پردازندهٔ گرافیکی در صورت دسترسی)",
   "CUDA GPU": "پردازندهٔ گرافیکی CUDA",
-  "Auto uses CUDA when available. FP32 is the validated precision.": "حالت خودکار در صورت دسترسی از CUDA استفاده می‌کند. دقت FP32 اعتبارسنجی شده است.",
+  "FP16 · CUDA (experimental)": "FP16 · CUDA (آزمایشی)",
+  "FP32 preserves reference outputs. FP16 can change selected crops and masks.": "برای حفظ نتایج مرجع از FP32 استفاده کنید. انتخاب FP16 ممکن است برش‌های منتخب و ماسک‌ها را تغییر دهد.",
   "Output width": "عرض خروجی",
   "1280 px": "۱۲۸۰ پیکسل",
   "640 px": "۶۴۰ پیکسل",
@@ -251,7 +253,7 @@ const messages = {
   "Enter an RTSP, HTTP, or HTTPS stream URL.": "نشانی پخش را با طرح RTSP، HTTP یا HTTPS وارد کنید.",
   "Choose a mask opacity from 0 to 1.": "میزان پوشانندگی ماسک را بین ۰ و ۱ وارد کنید.",
   "NVENC requires MP4 output. Choose MP4 or a compatible encoder.": "رمزگذار NVENC به خروجی MP4 نیاز دارد. MP4 یا یک رمزگذار سازگار را انتخاب کنید.",
-  "Choose a preview side of 160–1920 pixels and rate of 0–10 FPS.": "اندازهٔ پیش‌نمایش را بین ۱۶۰ تا ۱۹۲۰ پیکسل و نرخ آن را بین ۰ تا ۱۰ فریم‌برثانیه وارد کنید.",
+  "Choose a preview side of 160–1920 pixels and rate of 0–30 FPS.": "اندازهٔ پیش‌نمایش را بین ۱۶۰ تا ۱۹۲۰ پیکسل و نرخ آن را بین ۰ تا ۳۰ فریم‌برثانیه وارد کنید.",
   "Set a frame limit between 1 and 20,000.": "حداکثر تعداد فریم را بین ۱ تا ۲۰٬۰۰۰ تعیین کنید.",
   "Starting live input": "در حال راه‌اندازی ورودی زنده",
   "Preparing upload": "آماده‌سازی بارگذاری",

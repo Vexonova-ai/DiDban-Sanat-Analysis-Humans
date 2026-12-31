@@ -161,6 +161,11 @@ def test_live_dashboard_requires_an_explicit_action_and_restarts(tmp_path, monke
             assert (
                 request(server, "GET", f"/artifacts/{key}/preview.jpg", headers=headers)[0] == 200
             )
+            endpoint = f"/artifacts/{key}/preview.jpg?after="
+            code, info, image = request(server, "GET", endpoint + "-1", headers=headers)
+            assert code == 200 and image and info["X-Preview-Frame"] == "0"
+            assert request(server, "GET", endpoint + "0", headers=headers)[0] == 204
+            assert request(server, "GET", endpoint + "-2", headers=headers)[0] == 400
             assert request(server, "POST", f"/api/jobs/{key}/cancel", "{}", headers)[0] == 200
             manager.thread.join(5)
             assert not manager.thread.is_alive()

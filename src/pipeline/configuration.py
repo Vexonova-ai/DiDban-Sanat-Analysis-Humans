@@ -55,8 +55,14 @@ class RunOptions:
     live_read_timeout: float = 5.0
     live_reconnect_attempts: int = 2
     live_fallback_fps: float = 30.0
+    detector_precision: str = "fp32"
+    live_queue_size: int = 1
 
     def __post_init__(self) -> None:
+        if self.detector_precision not in ("fp32", "fp16"):
+            raise ValueError("Detector precision must be fp32 or fp16")
+        if type(self.live_queue_size) is not int or self.live_queue_size < 1:
+            raise ValueError("Live queue size must be positive")
         for value in (self.live_open_timeout, self.live_read_timeout):
             if type(value) not in (int, float) or not 0.1 <= value <= 60:
                 raise ValueError("Live open and read timeouts must be between 0.1 and 60 seconds.")
@@ -119,9 +125,9 @@ class RunOptions:
         if (
             type(self.preview_fps) not in (int, float)
             or not math.isfinite(self.preview_fps)
-            or not 0 <= self.preview_fps <= 10
+            or not 0 <= self.preview_fps <= 30
         ):
-            raise ValueError("preview_fps must be between 0 and 10")
+            raise ValueError("preview_fps must be between 0 and 30")
         if (
             type(self.resource_sample_interval) not in (int, float)
             or not math.isfinite(self.resource_sample_interval)
@@ -172,6 +178,8 @@ class RunOptions:
             raise ValueError("Detection and fashion must use the same device")
         return cls(
             device=device,
+            detector_precision=detection.get("precision", defaults.detector_precision),
+            live_queue_size=live.get("queue_size", defaults.live_queue_size),
             queue_size=pipeline.get("queue_size", defaults.queue_size),
             detector_image_size=detection.get("image_size", defaults.detector_image_size),
             detector_confidence=detection.get("confidence", defaults.detector_confidence),

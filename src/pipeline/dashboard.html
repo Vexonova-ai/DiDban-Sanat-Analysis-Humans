@@ -173,7 +173,7 @@ input[dir=ltr] { text-align:start; }
 <label class="field" id="streamField" hidden>Stream URL<input id="streamUrl" type="password" dir="ltr" spellcheck="false" autocomplete="off" maxlength="2048"></label>
 <small id="connectionNote" aria-live="polite" hidden></small>
 </div></section>
-<section class="panel"><div class="panel-heading"><h2>Analysis controls</h2><button id="replaceButton">Choose video</button></div><div class="body stack"><label class="field">Processing preset<select id="preset"><option value="performance">Performance Mode</option><option value="visual">Visual Analysis Mode</option><option value="full_export">Full Export Mode</option><option value="custom">Custom settings</option></select></label><small class="preset-note" id="presetNote">Metadata only with optional lightweight preview. Prioritizes throughput.</small><label class="field">Compute device<select id="device"><option value="auto">Auto (GPU if available)</option><option value="cpu">CPU</option><option value="cuda">CUDA GPU</option></select></label><small>Auto uses CUDA when available. FP32 is the validated precision.</small><label class="field">Output width<select id="outputWidth"><option value="1280">1280 px</option><option value="640">640 px</option><option value="1920">1920 px</option><option value="0">Original resolution</option></select></label><small>Limits exported video size independently of preview resolution.</small><label class="field">Frame limit<input id="maxFrames" type="number" dir="ltr" min="1" max="20000" value="300" required></label><details><summary>Preview, export and image retention</summary><div class="stack"><label class="field">Preview longest side (px)<input id="previewMaxSide" type="number" dir="ltr" min="160" max="1920" value="960" required></label><label class="field">Preview update rate (FPS)<input id="previewFps" type="number" dir="ltr" min="0" max="10" step="0.5" value="2" required></label><small>Preview rates above 2 FPS increase image encoding and polling. Zero disables live preview.</small><label class="check"><input type="checkbox" id="draw_boxes">Draw track boxes and ID labels</label><label class="check"><input type="checkbox" id="draw_masks">Draw current-frame masks</label><label class="field">Mask opacity (0–1)<input id="maskOpacity" type="number" dir="ltr" value="0.55" min="0" max="1" step="0.05" required></label><label class="check"><input type="checkbox" id="export_video">Save annotated video</label><label class="field">Video format<select id="videoFormat"><option value="mp4">MP4 · H.264</option><option value="webm">WebM · VP8</option><option value="avi">AVI · MJPEG</option></select></label><label class="field">Encoder<select id="videoEncoder"><option value="auto">Auto (runtime probe)</option><option value="software">Software</option><option value="nvenc">NVIDIA NVENC (MP4)</option><option value="opencv">OpenCV</option></select></label><small id="encoderNote">Auto probes compatible backends. Video export adds encoding and final verification time.</small><label class="check"><input type="checkbox" id="save_crops">Save source crops</label><label class="check"><input type="checkbox" id="save_overlays">Save segmentation overlays</label><label class="check"><input type="checkbox" id="save_masks">Save garment masks</label><label class="check"><input type="checkbox" id="save_preview">Keep final preview</label><label class="check"><input type="checkbox" id="retain_uploads">Retain uploaded video</label><small>Structured JSON and CSV reports are always available. Retain private images only when needed.</small></div></details><div class="buttons"><button class="primary" id="runButton" disabled>Run analysis</button><button class="danger" id="stopButton" hidden>Cancel analysis</button></div><small id="settingsNote">Anonymous IDs are scoped to one video session.</small></div></section>
+<section class="panel"><div class="panel-heading"><h2>Analysis controls</h2><button id="replaceButton">Choose video</button></div><div class="body stack"><label class="field">Processing preset<select id="preset"><option value="performance">Performance Mode</option><option value="visual">Visual Analysis Mode</option><option value="full_export">Full Export Mode</option><option value="custom">Custom settings</option></select></label><small class="preset-note" id="presetNote">Metadata only with optional lightweight preview. Prioritizes throughput.</small><label class="field">Compute device<select id="device"><option value="auto">Auto (GPU if available)</option><option value="cpu">CPU</option><option value="cuda">CUDA GPU</option></select></label><label class="field">Detector precision<select id="detectorPrecision"><option value="fp32">FP32</option><option value="fp16">FP16 · CUDA (experimental)</option></select></label><small>FP32 preserves reference outputs. FP16 can change selected crops and masks.</small><label class="field">Output width<select id="outputWidth"><option value="1280">1280 px</option><option value="640">640 px</option><option value="1920">1920 px</option><option value="0">Original resolution</option></select></label><small>Limits exported video size independently of preview resolution.</small><label class="field">Frame limit<input id="maxFrames" type="number" dir="ltr" min="1" max="20000" value="300" required></label><details><summary>Preview, export and image retention</summary><div class="stack"><label class="field">Preview longest side (px)<input id="previewMaxSide" type="number" dir="ltr" min="160" max="1920" value="960" required></label><label class="field">Preview update rate (FPS)<input id="previewFps" type="number" dir="ltr" min="0" max="30" step="0.5" value="2" required></label><small>Preview rates above 2 FPS increase image encoding and polling. Zero disables live preview.</small><label class="check"><input type="checkbox" id="draw_boxes">Draw track boxes and ID labels</label><label class="check"><input type="checkbox" id="draw_masks">Draw current-frame masks</label><label class="field">Mask opacity (0–1)<input id="maskOpacity" type="number" dir="ltr" value="0.55" min="0" max="1" step="0.05" required></label><label class="check"><input type="checkbox" id="export_video">Save annotated video</label><label class="field">Video format<select id="videoFormat"><option value="mp4">MP4 · H.264</option><option value="webm">WebM · VP8</option><option value="avi">AVI · MJPEG</option></select></label><label class="field">Encoder<select id="videoEncoder"><option value="auto">Auto (runtime probe)</option><option value="software">Software</option><option value="nvenc">NVIDIA NVENC (MP4)</option><option value="opencv">OpenCV</option></select></label><small id="encoderNote">Auto probes compatible backends. Video export adds encoding and final verification time.</small><label class="check"><input type="checkbox" id="save_crops">Save source crops</label><label class="check"><input type="checkbox" id="save_overlays">Save segmentation overlays</label><label class="check"><input type="checkbox" id="save_masks">Save garment masks</label><label class="check"><input type="checkbox" id="save_preview">Keep final preview</label><label class="check"><input type="checkbox" id="retain_uploads">Retain uploaded video</label><small>Structured JSON and CSV reports are always available. Retain private images only when needed.</small></div></details><div class="buttons"><button class="primary" id="runButton" disabled>Run analysis</button><button class="danger" id="stopButton" hidden>Cancel analysis</button></div><small id="settingsNote">Anonymous IDs are scoped to one video session.</small></div></section>
 <section class="panel"><div class="panel-heading"><h2>Host resources</h2><small id="sampleCount">Waiting</small></div><div class="body resource"><div><small>System CPU</small><strong id="cpuValue">—</strong></div><div><small>Process CPU (one core)</small><strong id="processCpu">—</strong></div><div><small>Process RAM</small><strong id="ramValue">—</strong></div><div><small>System RAM used</small><strong id="systemRam">—</strong></div><div class="resource-gpu"><small>Physical GPU telemetry</small><div class="stack" id="gpuList"><span class="muted">Unavailable</span></div></div></div></section>
 <section class="panel"><div class="panel-heading"><h2>Model readiness</h2></div><div class="body models" id="modelList"><span class="muted">Checking local model files…</span></div><div class="body" id="setupHelp" hidden><small>Follow docs/dashboard.md to set up local checkpoints, then restart the service.</small></div><div class="body"><details><summary>Quick guide</summary><div class="stack"><small>Choose a clip with clearly visible people. Select Auto to use CUDA when available. Start with a short frame limit and inspect the Analysis view.</small><small>Clothing cards require repeated valid tracked observations. Reflections and track loss may create additional anonymous IDs.</small><small>Review the retained outputs in Session exports. See docs/dashboard.md for model setup and troubleshooting.</small></div></details></div></section>
 <section class="panel"><div class="panel-heading"><h2>Session exports</h2></div><div class="body stack"><p class="muted" id="exportNote">Exports become available after processing.</p><div class="exports" id="exportLinks"></div></div></section>
@@ -198,7 +198,7 @@ const percent = value => typeof value === 'number' ? new Intl.NumberFormat('fa-I
 const mib = value => typeof value === 'number' ? num(value / 1048576, 0) + ' MiB' : '—';
 const label = term;
 const retention = ['export_video','save_crops','save_overlays','save_masks','save_preview','retain_uploads'];
-const settingIds = {device:'device',output_width:'outputWidth',max_frames:'maxFrames',
+const settingIds = {device:'device',detector_precision:'detectorPrecision',output_width:'outputWidth',max_frames:'maxFrames',
   preview_max_side:'previewMaxSide',preview_fps:'previewFps',video_format:'videoFormat',
   video_encoder:'videoEncoder',mask_opacity:'maskOpacity'};
 const switches = [...retention,'draw_boxes','draw_masks'];
@@ -265,7 +265,7 @@ function selectView(next) {
   $('analysisTab').setAttribute('aria-pressed', next === 'analysis');
   const original = next === 'source' && !!sourceBlob && !liveSelected() && !latest?.source_kind;
   const output = next === 'analysis' && inlineVideo(latest?.video);
-  const live = next === 'analysis' && !output && !!previewBlob && !!latest?.preview;
+  const live = next === 'analysis' && !output && !!previewBlob;
   show('sourceVideo', original); show('resultVideo', output); show('liveImage', live);
   show('trackLegend', next === 'analysis' && !!job && (latest?.options?.draw_boxes || latest?.options?.draw_masks));
   show('confirmedLegend',!!latest?.options?.draw_boxes); show('pendingLegend',!!latest?.options?.draw_boxes); show('maskLegend',!!latest?.options?.draw_masks); show('idLegend',!!latest?.options?.draw_boxes);
@@ -274,30 +274,42 @@ function selectView(next) {
   if (!original && !$('sourceVideo').paused) $('sourceVideo').pause();
   if (!output && !$('resultVideo').paused) $('resultVideo').pause();
   if (output && $('resultVideo').getAttribute('src') !== artifact(latest.video)) $('resultVideo').src = artifact(latest.video);
-  if (next === 'analysis' && latest?.preview && !output) refreshPreview();
+  if (next === 'analysis' && !output) refreshPreview();
 }
 async function refreshPreview() {
-  if (previewPending || document.hidden || !job || view !== 'analysis' || !latest?.preview ||
-      latest.preview_frame <= previewVersion || inlineVideo(latest.video)) return;
+  if (previewPending || document.hidden || !job || view !== 'analysis' || !latest ||
+      inlineVideo(latest.video)) return;
+  const streaming = latest.state === 'running' && latest.options?.preview_fps > 0;
+  if (!streaming && (!latest.preview || latest.preview_frame <= previewVersion)) return;
   const key = job, version = latest.preview_frame;
+  let retryDelay = 250;
   previewPending = true;
   try {
-    const response = await fetch(artifact(latest.preview) + '?frame=' + version);
+    const query = streaming ? '?after=' + previewVersion : '?frame=' + version;
+    const response = await fetch(artifact('preview.jpg') + query);
     if (!response.ok) return;
+    retryDelay = 0;
+    if (response.status === 204) return;
     const frameHeader = response.headers.get('X-Preview-Frame');
     const data = await response.blob();
-    if (job !== key || !latest?.preview || view !== 'analysis' || inlineVideo(latest.video)) return;
+    if (job !== key || !latest || view !== 'analysis' || inlineVideo(latest.video) ||
+        (latest.state !== 'running' && !latest.preview)) return;
     const url = URL.createObjectURL(data), previous = previewBlob;
     previewBlob = url;
     previewVersion = frameHeader === null ? version : Number(frameHeader);
     $('liveImage').src = url;
+    await $('liveImage').decode().catch(() => {});
     // Keep the new image visible while the next immutable JPEG is fetched.
     if (previous) URL.revokeObjectURL(previous);
+    if (job !== key || previewBlob !== url) return;
     put('previewFrame', t('Source frame {0}', count(previewVersion)));
     selectView('analysis');
   } catch {
     // Retry at the next status update.
-  } finally { previewPending = false; }
+  } finally {
+    previewPending = false;
+    if (streaming && job === key) setTimeout(refreshPreview, retryDelay);
+  }
 }
 function resetSession() {
   clearTimeout(timer);
@@ -544,7 +556,7 @@ function render(state) {
     'Session artifacts are listed in Session exports.');
   show('completedDownload',metadataComplete);
   if (metadataComplete) $('completedDownload').href=artifact(state.download);
-  if (!state.preview) { releasePreview(); put('previewFrame','No live preview'); }
+  if (!state.preview && state.state !== 'running') { releasePreview(); put('previewFrame','No live preview'); }
   if (inlineVideo(state.video)) put('previewFrame',t('Playback: {0} fps',num(state.output_playback_fps)));
   setBusy(state.state === 'running'); selectView(view);
   if (state.state !== 'running') {
@@ -563,9 +575,7 @@ async function poll() {
     if (reconnecting) { reconnecting = false; message(''); }
     render(state);
     if (state.state === 'running') {
-      const rate = state.options?.preview_fps ?? 2;
-      const interval = wantsPreview && rate > 2 ? Math.round(1000/rate) : 500;
-      timer=setTimeout(poll,document.hidden ? 2500 : interval);
+      timer=setTimeout(poll,document.hidden ? 2500 : 500);
     }
   } catch (error) {
     if (job !== key) return;
@@ -587,7 +597,7 @@ $('sourceKind').onchange = () => {
   show('connectionNote', liveSelected());
   if (liveSelected()) {
     retention.forEach(name => { $(name).checked = false; });
-    $('previewFps').value = 2; $('preset').value = 'custom';
+    $('previewFps').value = 30; $('preset').value = 'custom';
     put('fileName', $('sourceKind').value === 'camera' ? 'Local camera' : 'Network stream');
     put('connectionNote','Ready to connect. Image and video retention are off.');
     put('waitingText','Live input ready'); put('waitingNote','Start live analysis to open the selected source.');
@@ -627,8 +637,8 @@ $('runButton').onclick = async () => {
     message('NVENC requires MP4 output. Choose MP4 or a compatible encoder.'); return;
   }
   if (!Number.isInteger(previewSide) || previewSide < 160 || previewSide > 1920 ||
-      !Number.isFinite(previewRate) || previewRate < 0 || previewRate > 10) {
-    message('Choose a preview side of 160–1920 pixels and rate of 0–10 FPS.'); return;
+      !Number.isFinite(previewRate) || previewRate < 0 || previewRate > 30) {
+    message('Choose a preview side of 160–1920 pixels and rate of 0–30 FPS.'); return;
   }
   if (!Number.isInteger(limit) || limit < 1 || limit > 20000) { message('Set a frame limit between 1 and 20,000.'); return; }
   resetSession(); message(''); show('progressPanel',true); setBusy(true); selectView('analysis');
@@ -637,7 +647,7 @@ $('runButton').onclick = async () => {
   try {
     if (!source) upload = upload || await sendVideo();
     $('stopButton').disabled=true; put('phaseText','Starting analysis'); progress(source ? null : 0,'0 frames');
-    const settings={...(source ? {source} : {upload_id:upload}),max_frames:limit,device:$('device').value,output_width:Number($('outputWidth').value),
+    const settings={...(source ? {source} : {upload_id:upload}),max_frames:limit,device:$('device').value,detector_precision:$('detectorPrecision').value,output_width:Number($('outputWidth').value),
       preview_max_side:previewSide,preview_fps:previewRate,preview:!document.hidden && previewRate>0,
       preset:$('preset').value,video_format:$('videoFormat').value,video_encoder:$('videoEncoder').value,mask_opacity:opacity};
     switches.forEach(name=>settings[name]=$(name).checked);

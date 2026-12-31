@@ -148,6 +148,7 @@ def test_live_interruption_finalizes_processed_prefix(tmp_path, input_video, mon
         Event(),
     )
     assert report["state"] == "failed" and report["termination_reason"] == "live_disconnected"
+    assert report["queue_capacity"] == 1
     assert report["source_reconnects"] == 1 and report["source_state"] == "failed"
     assert report["frames"] == report["decoded_frames"] == 2
     assert (tmp_path / "interrupted/results.zip").is_file()
@@ -1443,6 +1444,7 @@ def test_runtime_applies_model_options_and_reid_refresh(tmp_path, input_video, m
             device="cpu",
             detector_image_size=320,
             detector_confidence=0.25,
+            detector_precision="fp16",
             reid_refresh_frames=5,
             confirmation_frames=4,
         ),
@@ -1450,6 +1452,7 @@ def test_runtime_applies_model_options_and_reid_refresh(tmp_path, input_video, m
         Event(),
     )
     assert detector_args == [{"conf": 0.25, "image_size": 320, "device": "cpu"}]
+    assert report["precision"] == "fp32"
     assert len(reid_calls) == 5
     assert len(fashion_calls) == report["confirmed"] == 1
 

@@ -116,6 +116,7 @@ def build_parser(*, legacy: bool = False, benchmark: bool = False) -> argparse.A
     else:
         parser.set_defaults(execution_mode=None)
     parser.add_argument("--queue-size", type=int)
+    parser.add_argument("--detector-precision", choices=("fp32", "fp16"))
     parser.add_argument("--image-size", type=int)
     parser.add_argument("--confidence", type=float)
     parser.add_argument("--confirmation-frames", type=int)
@@ -150,6 +151,7 @@ def load_run_options(args: argparse.Namespace) -> tuple[ModelPaths, RunOptions]:
         defaults = replace(defaults, **LIVE_RETENTION_OFF)
     overrides = {
         "device": args.device,
+        "detector_precision": args.detector_precision,
         "execution_mode": args.execution_mode,
         "queue_size": args.queue_size,
         "detector_image_size": args.image_size,

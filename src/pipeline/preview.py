@@ -1,7 +1,7 @@
 """Bounded, latest-only JPEG publication for one video session."""
 
 from dataclasses import dataclass
-from threading import Lock
+from threading import Condition
 from time import perf_counter
 
 import numpy as np
@@ -23,7 +23,7 @@ class PreviewStore:
     """Keep one bounded image; readers retain snapshots without holding the lock."""
 
     def __init__(self, *, demand_driven: bool = False) -> None:
-        self._lock = Lock()
+        self._lock = Condition()
         self._latest: PreviewFrame | None = None
         self._demand_driven = demand_driven
         self._interested_until = 0.0
@@ -75,7 +75,17 @@ class PreviewStore:
         snapshot = PreviewFrame(frame_id, encoded.tobytes())
         with self._lock:
             self._latest = snapshot
+            self._lock.notify_all()
         return True
+
+    def newer_than(self, frame_id: int) -> PreviewFrame | None:
+        """Wait briefly for a newer JPEG without retaining a backlog."""
+        with self._lock:
+            ready = self._lock.wait_for(
+                lambda: self._latest is not None and self._latest.frame_id > frame_id,
+                timeout=0.75,
+            )
+            return self._latest if ready else None
 
     def snapshot(self) -> PreviewFrame | None:
         """Return the latest complete image, or None before the first publication."""
