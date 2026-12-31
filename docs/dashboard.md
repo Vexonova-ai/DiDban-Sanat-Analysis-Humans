@@ -4,6 +4,13 @@ The dashboard runs locally at http://127.0.0.1:8765. It combines the existing mo
 without changing shared data contracts. One background analysis runs at a time;
 the browser remains responsive while models load and frames are processed.
 
+Open <http://127.0.0.1:8765>. The interface is Persian and right-to-left. It
+serves [Vazirmatn v33.003](https://github.com/rastikerdar/vazirmatn/releases/tag/v33.003)
+locally under the bundled [SIL Open Font License](../src/pipeline/fonts/OFL.txt).
+Model names, identifiers, file paths, and stored filenames retain their original
+representation. The Persian display catalog is in
+[`dashboard_fa.js`](../src/pipeline/dashboard_fa.js).
+
 ## Start
 
 From the repository folder, with the local inference environment already installed:
@@ -29,6 +36,40 @@ Use `--port 8766` if the default port is occupied; open the newly printed URL.
 6. Open Preview, export and image retention to control whether video, crops, overlays, masks,
    final preview and source upload are retained. The session export panel provides
    individual JSON/CSV files, the annotated video when enabled, and the complete ZIP.
+
+## Live input
+
+Select **Local camera** or **RTSP, HTTP, or HTTPS stream** in Input source. Enter the
+OpenCV camera index or an authorized stream URL, then select **Start live analysis**.
+The dashboard opens the source only after that action. **Stop live analysis** cancels
+the capture. The Analysis tab uses the existing local JPEG preview and shows the
+connection state, delivered capture FPS, processing FPS, and any source error.
+
+Live selection enables a 2 FPS preview and clears image and video retention settings.
+Choose retention explicitly in Analysis controls if you need saved images or video.
+The browser clears the stream URL after starting the job. The server keeps it out of
+status, reports, and capture diagnostics. Structured results remain local.
+
+Live sessions have no known input duration and stop at the configured frame limit or on
+request. `live.open_timeout`, `live.read_timeout`, `live.reconnect_attempts`, and
+`live.fallback_fps` in `configs/pipeline.yaml` control capture. The existing bounded
+pipeline applies backpressure to the live reader. The reader requests one frame at a time
+and does not maintain a separate queue. Buffering and frame drops inside a device, stream,
+or driver are outside the application's statistics. The dashboard keeps the eight most
+recent live job snapshots in memory. Earlier retained exports remain in the local output
+directory.
+
+### Manual webcam validation
+
+1. Connect an authorized webcam and choose index `0`, or the index configured by your OS.
+   Confirm that the camera stays idle before you select **Start live analysis**.
+2. Start with a short frame limit. Verify that the status changes to connected, the
+   Analysis preview updates, and the frame counter advances with no input total.
+3. Select **Stop live analysis**. Verify that processing stops and the camera can be
+   reopened. Start again and verify the frame counter begins a new session.
+4. Verify that a default ZIP has structured outputs and no retained visual artifacts.
+   Try an unused camera index and confirm that the connection fails within the configured
+   retry budget.
 
 ## Processing presets
 
@@ -198,6 +239,32 @@ Current processing uses FP32 model inference; FP16 is not enabled.
 
 ## Local artifacts and access
 
+### Person Explorer
+
+Open **Person Explorer** below the anonymous person gallery. Choose the active run or a
+saved dashboard session from this server's output directory. The session selector and
+person lists are paged. Enter part of an anonymous ID and select a semantic category
+to combine the filters. An anonymous ID applies only to its own session.
+
+Select a person to see source-frame provenance, available attributes, and retained
+artifacts. Expand **Extracted regions**, **Category masks**, or **Artifact folders**
+to browse their contents. Thumbnails load on demand. Select an image to open its
+original size, or select **Download person ZIP** to package the available files with
+their session-relative paths.
+
+The active list updates from the dashboard's existing job polling when new confirmed
+people appear. The final manifest can also include unconfirmed observations, which
+may have no retained images. Saved sessions use `persons.json` or an older
+`report.json` if available. Older sessions can show their existing crops, overlays,
+and masks. Indexed parsing masks, extracted regions, and per-observation JSON appear
+when they were saved. Disabled retention and missing files have explicit states.
+
+The explorer discovers session directories directly under the dashboard output root
+on first use. New completed dashboard jobs are indexed automatically. Use
+**Refresh sessions** after copying supported dashboard sessions into the output root.
+File access uses only paths declared for the selected session and person. The explorer
+rejects traversal and symbolic links in artifact paths.
+
 Uploads are stored under `outputs/dashboard/uploads`. Each run receives an independent
 directory under `outputs/dashboard` containing report.json, persons.json, persons.csv,
 categories.csv, aggregates.csv, JSONL records, results.zip and enabled image/video
@@ -243,6 +310,14 @@ local testing tool, not an internet-facing multi-user service. No new dependenci
 external fonts, analytics or remote UI assets are introduced.
 
 ## Validation
+
+To run the Person Explorer checks, use the existing Python test environment and Node's
+built-in test runner. The browser assets remain plain HTML, CSS, and JavaScript.
+
+```powershell
+uv run --no-sync pytest -q -o addopts= tests/unit/test_person_explorer.py tests/unit/test_dashboard.py
+node --test tests/frontend/test_person_explorer.cjs
+```
 
 On 2026-12-17, the full local suite passed 448 tests with two opt-in pretrained tests
 skipped. Ruff lint and format checks passed. New tests cover HTTP session/origin

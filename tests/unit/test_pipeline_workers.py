@@ -76,6 +76,23 @@ def test_cancel_with_backpressure_and_early_consumer_close():
     assert_stopped()
 
 
+def test_consumer_failure_interrupts_blocked_source_before_join():
+    reading, interrupted = Event(), Event()
+
+    def source():
+        yield 0
+        reading.set()
+        assert interrupted.wait(3)
+
+    with pytest.raises(RuntimeError, match="consumer failed"):
+        with staged_frames(source, int, Event(), 1, interrupt_source=interrupted.set) as packets:
+            assert next(packets) == 0
+            assert reading.wait(3)
+            raise RuntimeError("consumer failed")
+    assert interrupted.is_set()
+    assert_stopped()
+
+
 def test_empty_source_and_pre_cancelled_run():
     for cancel in (Event(), Event()):
         with staged_frames(lambda: iter([]), lambda x: x, cancel) as packets:

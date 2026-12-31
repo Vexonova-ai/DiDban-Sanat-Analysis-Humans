@@ -42,3 +42,8 @@ storage:
   video_encoder: auto
   ffmpeg_path: null
   retain_uploads: true
+live:
+  open_timeout: 8.0
+  read_timeout: 5.0
+  reconnect_attempts: 2
+  fallback_fps: 30.0

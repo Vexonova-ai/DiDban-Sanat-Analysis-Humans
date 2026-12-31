@@ -14,7 +14,14 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 import numpy as np
 
 from src.core.exceptions import PipelineError
-from src.core.schemas import ConfirmedPerson, DetectionPacket, FrameData, TrackedPerson
+from src.core.schemas import (
+    ConfirmedPerson,
+    DetectionPacket,
+    FashionResult,
+    FrameData,
+    TrackedPerson,
+)
+from src.detection.live_video_reader import LiveSource, LiveVideoReader
 from src.pipeline.configuration import RunOptions, resolve_device
 from src.pipeline.preview import PreviewStore
 from src.pipeline.profiling import RunProfiler
@@ -55,7 +62,7 @@ class VideoRunner:
 
     def run(
         self,
-        video: Path,
+        video: Path | LiveSource,
         root: Path,
         options: RunOptions,
         emit: Callable[[dict], None],
@@ -68,6 +75,7 @@ class VideoRunner:
         """Process ordered frames; a synchronous frame sink receives read-only annotated images."""
         if not self._run_lock.acquire(blocking=False):
             raise RuntimeError("This inference runtime is already processing a video")
+        live = None
         try:
             if preview_store is None:
                 if options.save_preview:
@@ -79,8 +87,22 @@ class VideoRunner:
             if profiler is not None:
                 profiler.begin()
             try:
-                return self._run(
-                    video,
+                if isinstance(video, LiveSource):
+                    if options.max_frames is None:
+                        raise ValueError(
+                            "Live capture requires a frame limit between 1 and 20,000."
+                        )
+                    live = LiveVideoReader(
+                        video,
+                        cancel,
+                        emit,
+                        open_timeout=options.live_open_timeout,
+                        read_timeout=options.live_read_timeout,
+                        reconnect_attempts=options.live_reconnect_attempts,
+                        fallback_fps=options.live_fallback_fps,
+                    )
+                result = self._run(
+                    live if live is not None else video,
                     root,
                     options,
                     emit,
@@ -90,8 +112,15 @@ class VideoRunner:
                     profiler=profiler,
                 )
             finally:
-                if profiler is not None:
-                    profiler.finish()
+                try:
+                    if live is not None:
+                        live.close()
+                finally:
+                    if profiler is not None:
+                        profiler.finish()
+            if live is not None:
+                result.update(live.status())
+            return result
         finally:
             try:
                 if preview_store is not None and not options.save_preview:
@@ -101,7 +130,7 @@ class VideoRunner:
 
     def _run(
         self,
-        video: Path,
+        video: Path | LiveVideoReader,
         root: Path,
         options: RunOptions,
         emit: Callable[[dict], None],
@@ -134,22 +163,27 @@ class VideoRunner:
         root.mkdir(parents=True, exist_ok=True)
         if any(root.iterdir()):
             raise FileExistsError("Session output directory must be empty")
-        probe = cv2.VideoCapture(str(video))
-        try:
-            fps, count = probe.get(cv2.CAP_PROP_FPS), probe.get(cv2.CAP_PROP_FRAME_COUNT)
-            source_size = (
-                probe.get(cv2.CAP_PROP_FRAME_WIDTH),
-                probe.get(cv2.CAP_PROP_FRAME_HEIGHT),
+        live = video if isinstance(video, LiveVideoReader) else None
+        if live is not None:
+            opened = live.open()
+            fps, source_count, source_size = live.fps, None, (0, 0)
+        else:
+            probe = cv2.VideoCapture(str(video))
+            try:
+                fps, count = probe.get(cv2.CAP_PROP_FPS), probe.get(cv2.CAP_PROP_FRAME_COUNT)
+                source_size = (
+                    probe.get(cv2.CAP_PROP_FRAME_WIDTH),
+                    probe.get(cv2.CAP_PROP_FRAME_HEIGHT),
+                )
+                if not probe.isOpened() or not math.isfinite(fps) or fps <= 0:
+                    if profiler is not None:
+                        profiler.fail("source_probe")
+                    raise ValueError("Cannot decode this video or determine its frame rate")
+            finally:
+                probe.release()
+            source_count = (
+                int(count) if math.isfinite(count) and count >= 1 and count == int(count) else None
             )
-            if not probe.isOpened() or not math.isfinite(fps) or fps <= 0:
-                if profiler is not None:
-                    profiler.fail("source_probe")
-                raise ValueError("Cannot decode this video or determine its frame rate")
-        finally:
-            probe.release()
-        source_count = (
-            int(count) if math.isfinite(count) and count >= 1 and count == int(count) else None
-        )
         total = source_count
         if total is not None and options.max_frames is not None:
             total = min(total, options.max_frames)
@@ -182,6 +216,15 @@ class VideoRunner:
         }
         if cancel.is_set():
             return cancelled_before_processing
+        if live is not None and not opened:
+            if profiler is not None:
+                profiler.fail("source_probe")
+            return cancelled_before_processing | {
+                "state": "failed",
+                "phase": "Live connection failed",
+                "termination_reason": live.failure_code,
+                "error": live.failure,
+            }
         device = resolve_device(options.device)
         tracking_mode = "ByteTrack + OSNet" if options.use_reid else "ByteTrack only"
         settings_status = {
@@ -354,7 +397,7 @@ class VideoRunner:
         def detect_frames() -> Iterator[DetectionPacket]:
             nonlocal decoded_frames, detected_frames
             try:
-                reader = VideoReader(video)
+                reader = live if live is not None else VideoReader(video)
             except BaseException:
                 if profiler is not None:
                     profiler.fail("decode")
@@ -408,9 +451,34 @@ class VideoRunner:
             tracked_frames += 1
             return packet.frame, tracks, confirmed
 
+        def save_observation(
+            person: ConfirmedPerson, frame_id: int, parsed: FashionResult | None
+        ) -> dict:
+            with profiler.measure("storage") if profiler else nullcontext():
+                result = storage.save_person(
+                    parsed,
+                    person,
+                    frame_id,
+                    save_crop=options.save_crops,
+                    save_overlay=options.save_overlays,
+                    mask_opacity=options.mask_opacity,
+                )
+                if parsed is None:
+                    session.record_artifacts(result)
+                else:
+                    session.analyze(result)
+                return result
+
         threaded = options.execution_mode == "threaded"
         transport = (
-            staged_frames(detect_frames, track_frame, cancel, options.queue_size, profiler=profiler)
+            staged_frames(
+                detect_frames,
+                track_frame,
+                cancel,
+                options.queue_size,
+                profiler=profiler,
+                interrupt_source=live.interrupt if live is not None else None,
+            )
             if threaded
             else sequential_frames(detect_frames, track_frame, cancel)
         )
@@ -434,34 +502,27 @@ class VideoRunner:
                     current_masks = []
                     for person in confirmed:
                         session.confirm(person, frame, tracks)
-                        if fashion is None:
-                            gallery.append(
-                                {
-                                    "person_id": person.person_id,
-                                    **session.people[person.person_id]["confirmation"],
-                                }
-                            )
-                            continue
-                        with (
-                            profiler.measure("fashion", inference=True)
-                            if profiler
-                            else nullcontext()
-                        ):
-                            parsed = fashion.predict(person)
-                        with profiler.measure("storage") if profiler else nullcontext():
-                            result = storage.save_person(
-                                parsed,
-                                person,
-                                frame.frame_id,
-                                save_crop=options.save_crops,
-                                save_overlay=options.save_overlays,
-                                mask_opacity=options.mask_opacity,
-                            )
-                            session.analyze(result)
+                        parsed = None
+                        try:
+                            if fashion is not None:
+                                with (
+                                    profiler.measure("fashion", inference=True)
+                                    if profiler
+                                    else nullcontext()
+                                ):
+                                    parsed = fashion.predict(person)
+                        except Exception as error:
+                            try:
+                                save_observation(person, frame.frame_id, None)
+                            except Exception as storage_error:
+                                error.add_note(f"Could not save the selected crop: {storage_error}")
+                            raise
+                        result = save_observation(person, frame.frame_id, parsed)
+                        gallery.append(result)
+                        if parsed is not None:
                             results.append(result)
-                            gallery.append(result)
-                        if person.frame_id == frame.frame_id:
-                            current_masks.append(parsed)
+                            if person.frame_id == frame.frame_id:
+                                current_masks.append(parsed)
                     preview_due = preview_store is not None and preview_store.due(
                         options.preview_fps
                     )
@@ -548,6 +609,7 @@ class VideoRunner:
                                     "elapsed": elapsed,
                                     "processing_fps": frames / elapsed,
                                     "preview_warning": preview_warning,
+                                    **(live.status() if live is not None else {}),
                                 }
                             )
                         aggregate_people = len(seen)
@@ -612,6 +674,10 @@ class VideoRunner:
             state = "cancelled"
         elif options.max_frames is not None and decoded_frames >= options.max_frames:
             termination = "frame_limit"
+        elif live is not None:
+            termination = live.failure_code or "live_disconnected"
+            state = "failed"
+            error = live.failure or "Live capture stopped before the frame limit."
         elif source_count is not None and decoded_frames < source_count:
             termination = "decoder_ended_before_reported_count"
             state = "failed"
@@ -716,6 +782,7 @@ class VideoRunner:
             ),
             "options": asdict(options),
             **settings_status,
+            **(live.status() if live is not None else {}),
         }
         if profiler is not None:
             report["telemetry"] = profiler.live()

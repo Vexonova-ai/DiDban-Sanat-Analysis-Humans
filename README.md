@@ -6,6 +6,9 @@ Its objectives are ordered video analysis, source-aligned clothing results, prac
 
 ## Dashboard demo
 
+See the [release-candidate guide](docs/FEATURE_RELEASE.md) for per-person artifacts,
+webcams, authorized streams, Person Explorer, configuration, and validation status.
+
 ![Visual Analysis Mode showing processing metrics and annotated tracks](docs/images/dashboard-demo.jpg)
 
 ![Session gallery showing SegFormer overlays, garment coverage, and source-frame details](docs/images/gallery-demo.jpg)
@@ -204,7 +207,8 @@ Space pauses/resumes live presentation; Q, Esc, window close or Ctrl+C requests 
 
 | Argument | Meaning/default |
 | --- | --- |
-| `video` | Required authorized local video path |
+| `video` | Authorized local video path when using file input |
+| `--camera INDEX`, `--stream [URL]` | Explicit local camera or authorized RTSP, HTTP, or HTTPS input. See [live input usage](docs/cli.md#camera-and-network-streams). |
 | `--live`, `--headless` | Live window or default headless mode |
 | `--device auto\|cpu\|cuda` | Auto selects CUDA if available, otherwise CPU |
 | `--max-frames N` | 1–20,000 when specified; omission processes full input |
@@ -379,7 +383,7 @@ Open the verified `annotated.mp4` inside the generated session directory. Inspec
 
 ## Limitations and privacy
 
-This is a local video-analysis research and engineering workspace. Confirmation and appearance association are heuristic. Reflections can be detected as people, and occlusion or track loss can fragment an identity. Real-world accuracy, long-term tracking under occlusion, color quality across lighting and prolonged resource stability require authorized labeled moving-person footage and additional evaluation. The system uses FP32 inference, one clothing result per confirmed identity, constant-rate video assumptions and no preserved audio. Camera capture, periodic clothing refresh and production multi-user serving are outside the current implementation. Queues limit packet counts; actual RAM/VRAM depends on frame/crop sizes and models. Native inference must return for cooperative cancellation; abrupt shutdown or storage failure may leave partial outputs. Inaccurate container metadata can make decoder EOF ambiguous. Hosted CI was not executed in the final validation phase.
+This is a local video-analysis research and engineering workspace. Confirmation and appearance association are heuristic. Reflections can be detected as people, and occlusion or track loss can fragment an identity. Real-world accuracy, long-term tracking under occlusion, color quality across lighting and prolonged resource stability require authorized labeled moving-person footage and additional evaluation. The system uses FP32 inference, one clothing result per confirmed identity, and constant-rate video export without audio. Periodic clothing refresh and production multi-user serving remain open. Queues limit packet counts, with actual RAM and VRAM depending on frame sizes, crop sizes, and models. Native inference must return for cooperative cancellation. Abrupt shutdown or storage failure may leave partial outputs. Inaccurate container metadata can make decoder EOF ambiguous. Hosted CI was not executed in the final validation phase.
 
 Use authorized footage and private output locations. Keep image retention only as needed through dashboard options or `--metadata-only`. Embeddings are held in memory per session. The project excludes facial recognition, persistent cross-video person identification and demographic inference. The local server uses session/Host/Origin checks and approved artifacts; it is intended for loopback use. Never commit inputs, images, embeddings, weights, credentials, personal paths or generated outputs.
 
@@ -388,7 +392,7 @@ Use authorized footage and private output locations. Keep image retention only a
 1. Read [AGENTS.md](AGENTS.md), [data contracts](docs/data_contract.md) and [module responsibilities](docs/module_responsibilities.md). Work from `develop` in a feature branch; the upgrade uses `feature/human-analytics-v2`.
 2. Keep changes scoped to the relevant owner, preserve shared contracts, use professional English and Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`). Contract changes require dedicated review and project leader approval.
 3. Run the tests, Ruff lint, and format checks above. Record validation results and limitations. Keep fakes under tests.
-4. Create a feature PR targeting `develop` through the established review and required CI workflow. `main` is the stable branch. Respect the [Git workflow](docs/git_workflow.md) and [repository permissions](docs/repository_permissions.md); avoid direct protected-branch pushes or policy bypasses. Push/merge only with the applicable authorization.
+4. Open feature PRs into `develop` and release PRs from `develop` into `main`. Follow the required CI and code-owner review process and link the relevant issue or milestone. See the [Git workflow](docs/git_workflow.md) and [repository permissions](docs/repository_permissions.md).
 
 The original nine upgrade phases and subsequent five performance optimization phases are tracked in [UPGRADE_PLAN.md](docs/UPGRADE_PLAN.md), [PROGRESS.md](docs/PROGRESS.md) and [PERFORMANCE_OPTIMIZATION.md](docs/PERFORMANCE_OPTIMIZATION.md).
 

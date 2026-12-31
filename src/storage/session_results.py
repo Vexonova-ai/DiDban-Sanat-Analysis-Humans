@@ -35,6 +35,7 @@ class SessionResults:
                     "track_ids": [],
                     "confirmation": None,
                     "fashion": None,
+                    "artifacts": None,
                 },
             )
             if frame.frame_id <= person["last_frame"]:
@@ -74,19 +75,24 @@ class SessionResults:
 
     def analyze(self, result: dict) -> None:
         """Associate a committed fashion record with its previously confirmed source."""
+        self.record_artifacts(result)
+        self.people[result["person_id"]]["fashion"] = result
+
+    def record_artifacts(self, result: dict) -> None:
+        """Index a committed observation, including confirmations without fashion analysis."""
         person = self.people[result["person_id"]]
         source = person["confirmation"]
         if (
             source is None
             or result["session_id"] != self.session_id
-            or person["fashion"] is not None
+            or person["artifacts"] is not None
             or any(
                 result[key] != source[key]
                 for key in ("frame_id", "timestamp", "bbox", "confirmation_frame_id")
             )
         ):
-            raise StorageError("Fashion metadata is not aligned with the confirmed source.")
-        person["fashion"] = result
+            raise StorageError("Artifact metadata is not aligned with the confirmed source.")
+        person["artifacts"] = result["artifacts"]
 
     def aggregates(self) -> dict:
         """Count present categories once per analyzed identity and colors per garment/person."""
@@ -150,12 +156,20 @@ class SessionResults:
             "processed_frames": processed_frames,
             "persons": people,
             "aggregates": aggregate,
+            "artifact_index": {
+                str(person["person_id"]): {
+                    str(person["confirmation"]["frame_id"]): person["artifacts"]["metadata"]
+                }
+                for person in people
+                if person["artifacts"] is not None
+            },
         }
         persons = []
         categories = []
         for person in people:
             source = person["confirmation"] or {}
             fashion = person["fashion"] or {}
+            artifacts = person["artifacts"] or {}
             persons.append(
                 {
                     "session_id": self.session_id,
@@ -172,8 +186,8 @@ class SessionResults:
                     "confirmation_frame": source.get("confirmation_frame_id"),
                     "confirmed_frames": source.get("confirmed_frames"),
                     "analyzed": bool(fashion),
-                    "source_image": fashion.get("source_image"),
-                    "overlay_image": fashion.get("image"),
+                    "source_image": artifacts.get("source_image"),
+                    "overlay_image": artifacts.get("overlay_image"),
                 }
             )
             for category in fashion.get("categories", []):

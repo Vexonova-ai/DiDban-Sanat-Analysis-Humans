@@ -59,6 +59,12 @@ def test_configuration_defaults() -> None:
             "ffmpeg_path": None,
             "retain_uploads": True,
         },
+        "live": {
+            "open_timeout": 8.0,
+            "read_timeout": 5.0,
+            "reconnect_attempts": 2,
+            "fallback_fps": 30.0,
+        },
     }
     assert RunOptions.from_yaml(path) == RunOptions()
 
@@ -161,6 +167,11 @@ def test_yaml_overrides_runtime_settings(tmp_path):
         {"video_encoder": "invalid"},
         {"video_encoder": "nvenc", "video_format": "webm"},
         {"ffmpeg_path": ""},
+        {"live_open_timeout": 0},
+        {"live_read_timeout": float("inf")},
+        {"live_reconnect_attempts": True},
+        {"live_reconnect_attempts": 11},
+        {"live_fallback_fps": float("nan")},
     ],
 )
 def test_invalid_runtime_options(options):
