@@ -6,6 +6,9 @@ Its objectives are ordered video analysis, source-aligned clothing results, prac
 
 ## Dashboard demo
 
+See the [release-candidate guide](docs/FEATURE_RELEASE.md) for per-person artifacts,
+webcams, authorized streams, Person Explorer, configuration, and validation status.
+
 ![Visual Analysis Mode showing processing metrics and annotated tracks](docs/images/dashboard-demo.jpg)
 
 ![Session gallery showing SegFormer overlays, garment coverage, and source-frame details](docs/images/gallery-demo.jpg)

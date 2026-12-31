@@ -1,5 +1,10 @@
 # Shared data contracts
 
+The [release candidate's persisted artifact contract](FEATURE_RELEASE.md#person-artifacts-and-retention)
+adds session-relative observation paths and a manifest index. Live frame IDs remain
+contiguous across reconnects. Live timestamps measure monotonic elapsed capture time
+from the first delivered frame.
+
 The source of truth is `src/core/schemas.py`; interfaces are in `src/core/interfaces.py`.
 These are passive dataclasses. Annotations do not validate, freeze, copy, or serialize
 data. The implemented producers and consumers enforce conventions at their module boundaries.
