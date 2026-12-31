@@ -393,7 +393,7 @@ function renderMetrics(state) {
   put('renderTime',t('Render {0} ms · JPEG {1} · Encode {2} ms', num(stages.render?.mean_ms), count(stages.preview?.calls), num(stages.encode?.mean_ms)));
   for (const [id,name] of [['queueDetection','detection_to_tracking'],['queueTracking','tracking_to_consumer']]) {
     const q = telemetry.queues?.[name];
-    put(id,q ? q.depth + ' / ' + q.capacity : '—');
+    put(id,q ? isolate(q.depth + ' / ' + q.capacity) : '—');
     put(id+'Peak',q ? t('Peak: {0}', isolate(q.peak_depth + ' / ' + q.capacity)) : 'Peak: —');
     $(id+'Bar').style.width = q ? q.depth / q.capacity * 100 + '%' : '0%';
   }
@@ -477,7 +477,8 @@ function renderAnalytics(a) {
   const entries = Object.entries(a?.categories || {}).sort((x,y) => y[1].present_people - x[1].present_people);
   for (const [name,stat] of entries) {
     const row = element('div',undefined,'bar-row'), head = element('div',undefined,'row');
-    head.append(element('span',label(name)),element('span',stat.present_people + '/' + stat.analyzed_people + ' · ' + percent(stat.prevalence * 100)));
+    const prevalence = isolate(stat.present_people + ' / ' + stat.analyzed_people);
+    head.append(element('span',label(name)),element('span',prevalence + ' · ' + percent(stat.prevalence * 100)));
     const track = element('div',undefined,'track'), fill = element('div',undefined,'fill');
     fill.style.width = stat.prevalence * 100 + '%'; track.append(fill);
     row.append(head,track,element('small',t('Mean present coverage: {0}', stat.mean_coverage_present === null ? '—' : percent(stat.mean_coverage_present * 100))));
