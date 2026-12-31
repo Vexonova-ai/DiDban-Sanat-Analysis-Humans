@@ -1614,3 +1614,45 @@ The protected branches still require review and integration of the feature PRs.
 Physical webcam stop and restart, authorized RTSP and HTTPS reconnects, and an
 extended live and retained-export soak remain release checks. PR 24's main-only
 source gate has a separate rollout and verification step.
+
+## Recovery checkpoint for the Persian dashboard and feature consolidation
+
+- Preserved the integration candidate's artifact, live-input, and Person Explorer
+  commits and merged the existing release governance and documentation branches
+  into the candidate in the primary checkout. Reused
+  [PR 28](https://github.com/Vexonova-ai/DiDban-Sanat-Analysis-Humans/pull/28)
+  and the linked issues. The localization changes are confined to dashboard
+  presentation, its static assets, and the frontend and HTTP checks.
+- Localized the Persian RTL interface using a central catalog and bundled
+  Vazirmatn. Chrome at 1440 and 390 pixels verified layout, filters, the
+  original-image dialog, and downloads. An actual 48-frame CUDA run of the
+  bundled sample produced three confirmed IDs. One person's 20 declared files
+  matched the stored bytes and the person ZIP passed integrity checks.
+- Stopped physical webcam capture after 13 processed frames, then reopened it
+  for a six-frame session. A loopback MJPEG stream recovered once from a forced
+  disconnect and completed 48 frames. These live checks retained metadata only.
+- The final lightweight suite passed 602 tests with eight skips and 100% shared-core
+  coverage. The preceding inference suite passed 648 tests with three skips and
+  100% shared-core coverage, including real CPU and CUDA model checks. The
+  dashboard HTTP suite passed 23 cases including the added local font and locale
+  route test. Three Node tests, Ruff lint and format, and Git whitespace checks
+  passed.
+- Matched CUDA trials used the same retained 48-frame AVI workload with a
+  24-frame warm-up and three runs per mode. Median processing FPS was 11.30
+  versus 10.05 sequentially and 16.54 versus 17.62 with workers, comparing
+  the stable baseline with the candidate. Median trial P95 frame latency was
+  247.1 versus 263.9 ms sequentially and 558.2 versus 614.4 ms with workers.
+  Peak sampled process RSS was 1,522 versus 1,533 MiB sequentially and
+  1,534 versus 1,557 MiB with workers. Both builds processed 48 frames per
+  trial with 132 tracked observations, three confirmed IDs, zero abandoned
+  or skipped frames, and verified 25 FPS AVI playback. The throughput ranges
+  overlap and vary substantially across the short trials.
+- Pending qualification covers authorized RTSP and HTTPS endpoints and an extended
+  live and retained-export resource test. Chrome captures and local validation
+  files are in ignored output paths.
+- GitHub requires passing infrastructure CI and code-owner approval before the
+  candidate can merge into develop. The PR author is the only listed code owner.
+  After the review requirement is resolved through the approved repository
+  process, verify the merged develop head and open the release PR from develop
+  to main. Merge into main only after the project leader personally reviews the
+  dashboard and explicitly authorizes promotion.
