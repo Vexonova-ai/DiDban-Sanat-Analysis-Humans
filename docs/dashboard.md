@@ -4,6 +4,13 @@ The dashboard runs locally at http://127.0.0.1:8765. It combines the existing mo
 without changing shared data contracts. One background analysis runs at a time;
 the browser remains responsive while models load and frames are processed.
 
+Open <http://127.0.0.1:8765>. The interface is Persian and right-to-left. It
+serves [Vazirmatn v33.003](https://github.com/rastikerdar/vazirmatn/releases/tag/v33.003)
+locally under the bundled [SIL Open Font License](../src/pipeline/fonts/OFL.txt).
+Model names, identifiers, file paths, and stored filenames retain their original
+representation. The Persian display catalog is in
+[`dashboard_fa.js`](../src/pipeline/dashboard_fa.js).
+
 ## Start
 
 From the repository folder, with the local inference environment already installed:

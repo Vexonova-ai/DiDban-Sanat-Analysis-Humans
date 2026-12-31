@@ -60,7 +60,7 @@ uv run --no-sync pytest -q
 node --test tests/frontend/test_person_explorer.cjs
 ```
 
-The Node test applies to the candidate. Use existing environments and local checkpoints as described in the [development guide](development_guide.md). Use the [benchmark guide](benchmark.md) for matched tests. Before promotion, validate physical webcam stop and restart, authorized RTSP and HTTPS reconnects, and sustained live retention.
+The Node test applies to the candidate. Use existing environments and local checkpoints as described in the [development guide](development_guide.md). Use the [benchmark guide](benchmark.md) for matched tests and [the latest checkpoint](PROGRESS.md) for remaining validation.
 
 ### Proposed release PR summary
 
@@ -68,4 +68,9 @@ Promote the reviewed artifact storage, semantic filenames, live input, and Perso
 
 Candidate evidence includes 601 Python tests passed with 8 expected skips, four offline pretrained tests, two frontend tests, and passing hosted infrastructure CI. The matched retained-media CUDA run measured 32.51 to 31.19 sequential FPS and 44.70 to 42.38 threaded FPS, with verified 25 FPS playback in both builds. The additional artifacts increase storage work. The [integration report](https://github.com/Vexonova-ai/DiDban-Sanat-Analysis-Humans/pull/28) records latency, memory, queue utilization, and hardware limits. Existing file commands, export fields, and earlier session paths remain supported. Recheck these results against the integrated release head before opening the promotion PR.
 
-The current package version is `0.1.0`. Record the approved release version when preparing the promotion PR. Create tags only after approval. The [release-source check rollout](https://github.com/Vexonova-ai/DiDban-Sanat-Analysis-Humans/pull/24) has its own verification step.
+The current package version is `0.1.0`. Prepare the promotion PR after the
+integration is merged and verified on `develop`. The project leader must
+personally review the dashboard and explicitly authorize the merge into `main`.
+Tagging and publishing are outside this checkpoint. The
+[release-source check rollout](https://github.com/Vexonova-ai/DiDban-Sanat-Analysis-Humans/pull/24)
+has its own verification step.

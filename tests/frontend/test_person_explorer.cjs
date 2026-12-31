@@ -2,7 +2,9 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {setTimeout: delay} = require('node:timers/promises');
+require('../../src/pipeline/dashboard_fa.js');
 require('../../src/pipeline/person_explorer.js');
+const {t, term, isolate, detail} = dashboardLocale;
 
 class Element {
   constructor(tag) {
@@ -71,8 +73,9 @@ test('opening a session shows lazy thumbnails, ZIP, missing paths, and an on-dem
   assert.match(image.src, /thumbnail=1/);
   assert.equal($('explorerFullImage').src, undefined);
   assert.ok(detail.some(item => item.download === 'person-7.zip' && item.href.endsWith('/persons/7/zip')));
-  assert.ok(detail.some(item => item.textContent === 'hair.png (missing)'));
-  detail.find(item => item.attributes['aria-label'] === 'Open Source crop').onclick();
+  assert.ok(detail.some(item => item.textContent === t('{0} (missing)', isolate('hair.png'))));
+  assert.ok(detail.some(item => item.textContent === 'ماسک‌های دسته‌ها'));
+  detail.find(item => item.attributes['aria-label'] === t('Open {0}', t('Source crop'))).onclick();
   assert.equal($('explorerImageDialog').open, true);
   assert.equal(new URL($('explorerFullImage').src, 'http://localhost').searchParams.get('path'), sourcePath);
   assert.doesNotMatch($('explorerFullImage').src, /thumbnail/);
@@ -89,8 +92,9 @@ test('only active-session revisions refresh people and filters can be combined',
   $('explorerSession').onchange();
   await tick();
   assert.deepEqual(watching, [active]);
+  assert.equal($('explorerCategory').children[1].textContent, 'لباس بالاتنه');
   $('explorerCategory').value = 'Upper-clothes';
-  $('explorerQuery').value = '7';
+  $('explorerQuery').value = '۷';
   $('explorerQuery').oninput();
   await delay(200);
   assert.match(calls.at(-1), /q=7&category=Upper-clothes/);
@@ -108,4 +112,11 @@ test('only active-session revisions refresh people and filters can be combined',
   const savedCount = calls.length;
   explorer.update({id: active, state: 'running', gallery_total: 3});
   assert.equal(calls.length, savedCount);
+});
+
+test('display translations preserve technical data and handle server errors', () => {
+  assert.equal(term('Upper-clothes'), 'لباس بالاتنه');
+  assert.equal(term('unknown-stage'), isolate('unknown-stage'));
+  assert.equal(detail('Cannot open the selected live source.'), 'منبع زندهٔ انتخاب‌شده باز نشد.');
+  assert.equal(detail('Exception includes a private file path'), t('Unexpected error'));
 });

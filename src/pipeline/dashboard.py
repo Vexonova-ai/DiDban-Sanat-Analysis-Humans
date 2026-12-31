@@ -36,6 +36,8 @@ from src.pipeline.video_runner import (
 MAX_UPLOAD = 512 * 1024 * 1024
 MAX_LIVE_JOBS = 8
 STATIC = Path(__file__).with_name("dashboard.html")
+LOCALE_SCRIPT = STATIC.with_name("dashboard_fa.js")
+PERSIAN_FONT = STATIC.parent / "fonts" / "vazirmatn.woff2"
 EXPLORER_SCRIPT = STATIC.with_name("person_explorer.js")
 RUN_FIELDS = (
     "max_frames",
@@ -475,9 +477,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._json({"error": "Open the local dashboard first"}, 403)
             return
         try:
-            if path == "/person_explorer.js":
-                payload = EXPLORER_SCRIPT.read_bytes()
-                self._headers(200, "text/javascript; charset=utf-8", len(payload))
+            static_assets = {
+                "/dashboard_fa.js": (LOCALE_SCRIPT, "text/javascript; charset=utf-8"),
+                "/person_explorer.js": (EXPLORER_SCRIPT, "text/javascript; charset=utf-8"),
+                "/fonts/vazirmatn.woff2": (PERSIAN_FONT, "font/woff2"),
+            }
+            if path in static_assets:
+                asset, content_type = static_assets[path]
+                payload = asset.read_bytes()
+                self._headers(200, content_type, len(payload))
                 self.end_headers()
                 self.wfile.write(payload)
             elif path.startswith("/api/explorer/"):

@@ -39,6 +39,19 @@ def service(tmp_path):
         yield server
 
 
+def test_persian_dashboard_assets_are_served_locally(service):
+    code, _, body = request(service, "GET", "/")
+    assert code == 200 and b'<html lang="fa" dir="rtl">' in body
+    assert b'<script src="/dashboard_fa.js">' in body
+    headers = credentials(service)
+    code, media, locale = request(service, "GET", "/dashboard_fa.js", headers=headers)
+    assert code == 200 and media["Content-Type"] == "text/javascript; charset=utf-8"
+    assert b"globalThis.dashboardLocale" in locale
+    code, media, font = request(service, "GET", "/fonts/vazirmatn.woff2", headers=headers)
+    assert code == 200 and media["Content-Type"] == "font/woff2"
+    assert font.startswith(b"wOF2")
+
+
 def test_upload_run_cancel_and_range_download(service):
     headers = credentials(service)
     code, _, body = request(service, "POST", "/api/uploads", b"video", headers)

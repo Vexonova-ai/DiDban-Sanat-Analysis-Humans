@@ -1,9 +1,14 @@
 /* Person Explorer shares the dashboard's job polling and fetch wrapper. */
 globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive = () => {}) {
+  const {t, term, field, isolate} = globalThis.dashboardLocale;
+  const countNumber = value => Number(value).toLocaleString('fa-IR');
+  const localizedDigits = '۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩';
+  const normalizeId = value => value.trim().replace(/[۰-۹٠-٩]/g, digit =>
+    String(localizedDigits.indexOf(digit) % 10));
   const $ = id => document.getElementById(id);
   const node = (tag, text, cls) => {
     const item = document.createElement(tag);
-    if (text !== undefined) item.textContent = text;
+    if (text !== undefined) item.textContent = t(text);
     if (cls) item.className = cls;
     return item;
   };
@@ -25,14 +30,14 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
   let current = null, selected = null, selectedPerson = null, revision = null, timer;
   let sessionsRequest = 0, listRequest = 0, detailRequest = 0;
 
-  function notice(id, text) { $(id).textContent = text; }
+  function notice(id, text) { $(id).textContent = t(text); }
   function sessionOptions() {
     sessionControl.replaceChildren(node('option', 'Choose a session'));
     sessionControl.firstChild.value = '';
     for (const entry of sessions.values()) {
-      const time = entry.saved_at ? ' · ' + new Date(entry.saved_at * 1000).toLocaleString() : '';
-      const prefix = entry.id === current ? 'Current · ' : '';
-      const option = node('option', prefix + entry.id.slice(0, 8) + time);
+      const time = entry.saved_at ? ' · ' + new Date(entry.saved_at * 1000).toLocaleString('fa-IR') : '';
+      const prefix = entry.id === current ? t('Current · ') : '';
+      const option = node('option', prefix + isolate(entry.id.slice(0, 8)) + time);
       option.value = entry.id;
       sessionControl.append(option);
     }
@@ -58,8 +63,8 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
       notice('explorerSessionsStatus', sessions.size ? '' : 'No saved or active sessions.');
       if (!sessions.has(selected)) selectSession(sessions.has(current) ? current : sessions.keys().next().value);
       sessionOptions();
-    } catch (error) {
-      if (token === sessionsRequest) notice('explorerSessionsStatus', 'Could not load sessions. ' + error.message);
+    } catch {
+      if (token === sessionsRequest) notice('explorerSessionsStatus', t('Could not load sessions.'));
     }
   }
 
@@ -82,13 +87,13 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
     $('explorerPaging').hidden = total <= pageSize;
     $('explorerPrev').disabled = personOffset === 0;
     $('explorerNext').disabled = personOffset + count >= total;
-    notice('explorerPageLabel', total ? `${personOffset + 1}–${personOffset + count} of ${total}` : '');
+    notice('explorerPageLabel', total ? t('{0}–{1} of {2}', countNumber(personOffset + 1), countNumber(personOffset + count), countNumber(total)) : '');
   }
 
   async function loadPeople(background = false) {
     if (!selected) return;
     const token = ++listRequest;
-    const query = new URLSearchParams({offset: personOffset, q: search.value.trim(), category: categoryControl.value});
+    const query = new URLSearchParams({offset: personOffset, q: normalizeId(search.value), category: categoryControl.value});
     if (!background) notice('explorerPeopleStatus', 'Loading people…');
     try {
       const page = await api(`${root}/${selected}/persons?${query}`);
@@ -97,11 +102,11 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
       categoryControl.replaceChildren(node('option', 'All categories'));
       categoryControl.firstChild.value = '';
       for (const label of page.categories) {
-        const option = node('option', label); option.value = label; categoryControl.append(option);
+        const option = node('option', term(label)); option.value = label; categoryControl.append(option);
       }
       categoryControl.value = page.categories.includes(existing) ? existing : '';
       personList.replaceChildren(...page.persons.map(id => {
-        const button = action('Person ' + id, () => loadPerson(id));
+        const button = action(t('Person {0}', isolate(id)), () => loadPerson(id));
         button.dataset.person = id;
         button.setAttribute('aria-pressed', id === selectedPerson);
         return button;
@@ -109,8 +114,8 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
       setPage(page.total, page.persons.length);
       notice('explorerPeopleStatus', page.total ? '' : (search.value || query.get('category')) ?
         'No people match the filters.' : 'No people are available for this session yet.');
-    } catch (error) {
-      if (token === listRequest) notice('explorerPeopleStatus', 'Could not load people. ' + error.message);
+    } catch {
+      if (token === listRequest) notice('explorerPeopleStatus', t('Could not load people.'));
     }
   }
 
@@ -123,6 +128,7 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
     notice('explorerImageTitle', caption);
     notice('explorerImageStatus', 'Loading image…');
     image.alt = caption;
+    image.className = file.kind === 'parsing' ? 'indexed-mask' : '';
     image.onload = () => notice('explorerImageStatus', '');
     image.onerror = () => notice('explorerImageStatus', 'This image is unavailable.');
     image.src = fileUrl(base, file, false);
@@ -134,9 +140,9 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
     figure.append(node('figcaption', caption));
     if (!file?.available) { figure.append(node('small', 'Image unavailable')); return figure; }
     const button = action(undefined, () => showImage(base, file, caption));
-    const image = node('img');
+    const image = node('img', undefined, file.kind === 'parsing' ? 'indexed-mask' : undefined);
     image.alt = caption; image.loading = 'lazy'; image.decoding = 'async';
-    button.setAttribute('aria-label', 'Open ' + caption);
+    button.setAttribute('aria-label', t('Open {0}', caption));
     image.onerror = () => button.replaceWith(node('small', 'Image unavailable'));
     image.src = fileUrl(base, file, true);
     button.append(image); figure.append(button);
@@ -153,19 +159,19 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
         parent += '/' + part;
         if (!folders.has(parent)) {
           const item = node('li'), folder = node('details'), children = node('ul');
-          folder.append(node('summary', part), children);
+          folder.append(node('summary', isolate(part), 'file-path'), children);
           item.append(folder); list.append(item);
           folders.set(parent, children);
         }
         list = folders.get(parent);
       }
       const item = node('li');
-      if (!file.available) item.textContent = filename + ' (missing)';
+      if (!file.available) item.textContent = t('{0} (missing)', isolate(filename));
       else if (file.kind === 'metadata') {
-        const link = node('a', filename);
+        const link = node('a', isolate(filename), 'file-path');
         link.href = fileUrl(base, file, false); link.download = filename;
         item.append(link);
-      } else item.append(action(filename, () => showImage(base, file, file.label || filename)));
+      } else item.append(action(isolate(filename), () => showImage(base, file, file.label ? term(file.label) : isolate(filename))));
       list.append(item);
     }
     return tree;
@@ -175,7 +181,10 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
     const list = node('dl', undefined, 'explorer-fields');
     for (const [label, value] of Object.entries(values)) {
       if (value !== null && value !== undefined) {
-        list.append(node('dt', label.replaceAll('_', ' ')), node('dd', Array.isArray(value) ? value.join(', ') : value));
+        const display = typeof value === 'boolean' ? t(value ? 'Yes' : 'No') :
+          label === 'color' || label.endsWith('_color') ? term(value) :
+          Array.isArray(value) ? isolate(value.join(', ')) : isolate(value);
+        list.append(node('dt', field(label)), node('dd', display));
       }
     }
     return list;
@@ -183,7 +192,7 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
 
   function renderPerson(person, base) {
     const heading = node('div', undefined, 'row');
-    heading.append(node('h3', 'Person ' + person.person_id));
+    heading.append(node('h3', t('Person {0}', isolate(person.person_id))));
     if (person.files.some(file => file.available)) {
       const download = node('a', 'Download person ZIP', 'button');
       download.href = base + '/zip'; download.download = `person-${person.person_id}.zip`;
@@ -197,7 +206,7 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
     for (const [kind, caption] of [['source', 'Source crop'], ['parsing', 'Human parsing mask'], ['overlay', 'Segmentation overlay']]) {
       const matches = person.files.filter(file => file.kind === kind);
       if (matches.length) {
-        source.append(...matches.map(file => thumbnail(base, file, matches.length > 1 ? `${caption} · frame ${file.frame_id}` : caption)));
+        source.append(...matches.map(file => thumbnail(base, file, matches.length > 1 ? t('{0} · frame {1}', t(caption), countNumber(file.frame_id)) : t(caption))));
       } else if (kind !== 'overlay') source.append(thumbnail(base, null, caption));
     }
     detail.append(source);
@@ -206,17 +215,17 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
       const group = node('details'), images = node('div', undefined, 'explorer-thumbnails');
       group.append(node('summary', title));
       if (matches.length) {
-        images.append(...matches.map(file => thumbnail(base, file, file.label || file.path)));
+        images.append(...matches.map(file => thumbnail(base, file, file.label ? term(file.label) : isolate(file.path))));
         group.append(images);
       } else group.append(node('p', 'No images retained.', 'empty'));
       detail.append(group);
     }
     const attributes = node('details');
     attributes.append(node('summary', 'Clothing attributes and classes'));
-    if (person.categories.length) attributes.append(node('p', person.categories.join(', ')));
+    if (person.categories.length) attributes.append(node('p', person.categories.map(term).join('، ')));
     const descriptions = person.class_details.filter(item => item.label).map(item => {
       const {label, ...values} = item;
-      return [node('h4', label), fields(values)];
+      return [node('h4', term(label)), fields(values)];
     });
     attributes.append(...descriptions.flat());
     if (Object.keys(person.attributes).length) attributes.append(fields(person.attributes));
@@ -241,8 +250,8 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
     try {
       const person = await api(base);
       if (token === detailRequest) renderPerson(person, base);
-    } catch (error) {
-      if (token === detailRequest) detail.replaceChildren(node('p', 'Could not load person. ' + error.message, 'empty'));
+    } catch {
+      if (token === detailRequest) detail.replaceChildren(node('p', t('Could not load person.'), 'empty'));
     }
   }
 
