@@ -1756,3 +1756,26 @@ accounts for ten seconds of the 13.37-second source.
   passed. A focused rerun passed 13 lifecycle and hardware checks. The next step is
   protected review of the existing pull request into develop. Remote RTSP and
   long-duration resource qualification remain release checks.
+
+## Performance checkpoint for #30 and PR #31
+
+- Commit `1d9f481` adds guarded PyTorch CUDA graph replay to the owned YOLOv8n
+  and OSNet adapters, sets each ordered FIFO default to one waiting packet,
+  and bounds live resource and capture-to-result telemetry. The benchmark
+  rejects comparisons across different graph settings. Identity association,
+  parsing, output formats, FP32 defaults and cancellation semantics are unchanged.
+- See [measurements and method](benchmark.md#fp32-cuda-graph-qualification).
+  Across three Chrome runs per file configuration, median processing rose from
+  12.83 to 17.06 FPS at 1440p and from 16.54 to 30.21 FPS at 720p. Normalized
+  manifests and all 924 retained images across the two sources matched.
+  Short webcam throughput decreased from 27.20 to 25.67 FPS. The longer
+  camera check confirmed no people. Local RTSP exercised actual parsing.
+  CPU-only runs on a confirmation-heavy prefix were below one FPS.
+- Python 3.12 inference suite passed 669 tests with seven skips. The lightweight
+  suite passed 618 with 16 skips. Both met 100% shared-core coverage. All six
+  Node tests passed. Ruff lint, format and whitespace checks passed. Chrome
+  exercised desktop and mobile viewports. Private inputs, captures, outputs and
+  raw profiles stay outside Git.
+- Next checkpoint is protected review on the existing branch. External RTSP,
+  larger hardware coverage, labeled accuracy and multi-hour stability still need
+  qualification. No release or merge is authorized.
