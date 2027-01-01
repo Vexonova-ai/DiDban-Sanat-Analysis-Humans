@@ -29,14 +29,15 @@ Use `--port 8766` if the default port is occupied; open the newly printed URL.
    whether the models are ready and opens Technical Diagnostics for details.
 2. Choose or drop a video, up to 512 MB. MP4 is recommended for the original browser
    preview; AVI/MOV/MKV support depends on installed browser and decoder codecs.
-3. Choose Start Analysis next to the source controls. Open Advanced Settings to
-   change the processing mode, frame limit, or device. The defaults are 300 frames
-   and automatic device selection, which uses CUDA when available.
-4. Follow analysis progress, anonymous session IDs and confirmations.
+3. Choose Start Analysis next to the source controls. A file is decoded in order
+   from its beginning through EOF. The dashboard shows a frame count and progress
+   against the source metadata when available. Completion includes pending exports.
+4. Follow analysis progress, anonymous session IDs and confirmations. The defaults
+   use the full detection, tracking, and clothing pipeline with FP32 inference.
 5. Compare the original video and analysis result. When enabled, the annotated preview is available during
    processing, and retained WebM or compatible H.264 MP4 output supports playback when processing completes.
    Review anonymous confirmation cards, garment prevalence and dominant color counts.
-6. Use Advanced Settings to control whether video, crops, overlays, masks,
+6. Use Saved Outputs to control whether video, crops, overlays, masks,
    final preview and source upload are retained. The downloads panel provides
    individual JSON/CSV files, the annotated video when enabled, and the complete ZIP.
 
@@ -49,25 +50,27 @@ provides a retry action.
 ## Live input
 
 Select **Local camera** or **Network stream** in the source panel. Enter the
-OpenCV camera index or an authorized stream URL, then select **Start live analysis**.
+OpenCV camera index or an authorized stream URL, then select **Start Analysis**.
 The dashboard opens the source only after that action. **Stop live analysis** cancels
 the capture. The Analysis tab uses the existing local JPEG preview and shows the
 connection state and any source error. Technical Diagnostics shows delivered capture
 FPS, processing FPS, and the browser preview rate.
 
 Live selection sets a 30 FPS preview ceiling and clears image and video retention settings.
-The actual rate depends on capture, processing and browser delivery. Set the preview
-rate to zero to disable it. The live reader requests one frame per read and the two
+The actual rate depends on capture, processing and browser delivery. The live reader requests one frame per read and the two
 worker queues each hold at most one waiting packet by default. Set `live.queue_size`
 to adjust this bound up to `pipeline.queue_size`. A slow consumer applies backpressure.
 Every delivered frame retains its order. A capture driver or network source can
 buffer or lose frames before OpenCV returns them, outside the application counters.
-Choose retention explicitly in Advanced Settings if you need saved images or video.
+Choose retention explicitly in Saved Outputs if you need saved images or video.
 The browser clears the stream URL after starting the job. The server keeps it out of
 status, reports, and capture diagnostics. Structured results remain local.
 
-Live sessions have no known input duration and stop at the configured frame limit or on
-request. `live.open_timeout`, `live.read_timeout`, `live.reconnect_attempts`, and
+Live sessions run continuously. Stop Live Analysis interrupts pending capture, joins
+the processing workers, and finalizes the artifacts for the processed frames. A
+connection or read failure is retried within the configured total reconnect budget.
+When that budget is exhausted, the dashboard reports the connection failure and any
+available partial results. `live.open_timeout`, `live.read_timeout`, `live.reconnect_attempts`, and
 `live.fallback_fps` in `configs/pipeline.yaml` control capture. The existing bounded
 pipeline applies backpressure to the live reader. The reader requests one frame at a time
 and does not maintain a separate queue. Buffering and frame drops inside a device, stream,
@@ -78,53 +81,41 @@ directory.
 ### Manual webcam validation
 
 1. Connect an authorized webcam and choose index `0`, or the index configured by your OS.
-   Confirm that the camera stays idle before you select **Start live analysis**.
-2. Start with a short frame limit. Verify that the status changes to connected, the
-   Analysis preview updates, and the frame counter advances with no input total.
+   Confirm that the camera stays idle before you select **Start Analysis**.
+2. Verify that the status changes to connected, the Analysis preview updates, and
+   the frame counter advances without a planned total.
 3. Select **Stop live analysis**. Verify that processing stops and the camera can be
    reopened. Start again and verify the frame counter begins a new session.
 4. Verify that a default ZIP has structured outputs and no retained visual artifacts.
    Try an unused camera index and confirm that the connection fails within the configured
    retry budget.
 
-## Processing presets
+## Analysis and output settings
 
-The browser starts in Performance Mode. The server exposes the preset settings
-through its health response and applies the selected preset before individual run
-overrides. Changing individual controls selects Custom settings. Device, frame
-limit and output width remain independently configurable.
+The dashboard uses one analysis workflow. File input retains the configured artifacts
+by default. Live input writes structured results and makes image and video retention
+opt-in through Saved Outputs. Retention choices apply independently of detection,
+tracking, and clothing inference.
 
-| Setting | Performance Mode | Visual Analysis Mode | Full Export Mode |
-| --- | --- | --- | --- |
-| Annotated video | Off | Off | MP4, automatic encoder selection |
-| Live preview | Off, optional 640 px preview | 960 px, up to 4 FPS | 960 px, up to 2 FPS |
-| Source crops / segmentation overlays | Off | On | On |
-| Garment masks | Off | Off | On |
-| Final preview | Off | On | On |
-| Uploaded video retention | Off | Off | Off |
-| Structured metadata | Available | Available | Available |
+Technical Diagnostics shows the effective device and precision for the run, available
+logical CPU resources, and CUDA-visible devices with GPU memory and compute capability.
+Automatic selection checks that the default CUDA device can execute FP32. On a
+recognized CUDA startup or allocation failure, the runner retries model preparation
+on CPU before processing frames. Explicit device requests remain available through
+the runtime configuration. The qualified configuration stays at FP32 on CUDA and CPU.
+Experimental detector FP16 remains an explicit engineering option, subject to the
+compatibility and output-validation requirements in the benchmark record.
 
-Performance Mode avoids visual work unless the user enables an output.
-Visual Analysis Mode provides annotated previews and selected-crop gallery
-images for authorized local demonstrations. Full Export Mode adds synchronous
-video submission, file verification and optional retained images, which can
-increase processing time and disk usage. Choose WebM, AVI or MP4 and the
-automatic, software, OpenCV or explicit NVENC encoder as appropriate.
-Explicit NVENC requires MP4 and a compatible standalone FFmpeg executable.
-Configure its path using `storage.ffmpeg_path`; auto selection probes runtime
-availability. The configured detector precision and model settings
-are shared across presets.
-
-The individual retention switches apply independently. Structured metadata
-is always committed, and the JSON/CSV reports and ZIP can be downloaded
-as needed. Preview frequency and size affect JPEG work independently of
-the video output width. A zero preview rate disables live preview.
+Preview resolution, overlay controls, and encoder preferences remain in the runtime
+configuration. Explicit NVENC requires MP4 and a compatible standalone FFmpeg
+executable. Configure its path using `storage.ffmpeg_path`. Existing programmatic
+callers retain their explicit run options.
 
 ## Reading the visualization and metrics
 
 Teal boxes and C identify confirmed anonymous session IDs. Amber boxes and
 P identify pending IDs. Labels display both the anonymous ID (ID) and tracker ID (T).
-The box and current-frame mask switches affect annotated video and preview
+The configured box and current-frame mask switches affect annotated video and preview
 rendering. Mask opacity controls both frame overlays and retained
 segmentation crop images. Retaining those crop images is independent of
 the frame overlay switches. The class colors are stable across frames,

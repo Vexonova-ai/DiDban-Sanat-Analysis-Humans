@@ -1728,3 +1728,31 @@ accounts for ten seconds of the 13.37-second source.
 - Pytest passed 651 tests with seven skips and 100% shared-core coverage. The six
   Node tests and Ruff lint, format, and Git whitespace checks passed. The next step
   is dashboard review in the existing branch workflow.
+
+## Full-file and continuous-live lifecycle checkpoint
+
+- The dashboard and main analysis CLI now process from the beginning of a file to EOF
+  or run a live source until cancellation or an unrecoverable capture failure.
+  The dashboard uses a single analysis workflow with independent retention choices.
+  Bounded benchmark and legacy diagnostic runs retain explicit frame limits. Existing
+  programmatic and HTTP options remain compatible.
+- Automatic device selection verifies FP32 on the default CUDA device. A recognized
+  device or allocation failure during model preparation retries on CPU before decoding
+  frames. Diagnostics show CPU availability, CUDA device memory, compute capability,
+  and effective device and precision. Automatic FP16 remains disabled following the
+  measured output differences. Live dashboard profiling keeps aggregate timings.
+- Chrome completed a 401-frame file at EOF and verified all 401 exported frames at
+  source playback rate. The automatic CUDA FP32 run analyzed six people. Their source
+  frames, clothing attributes, and 124 retained images and masks matched the qualified
+  FP32 reference. RTL controls were checked at desktop and mobile widths.
+- A loopback network stream processed 310 frames and finalized on stop. A forced
+  disconnect exhausted two reconnect attempts and finalized the available 45-frame
+  prefix as failed. The physical webcam stopped and reopened, with 9 and 8 frames
+  finalized in the two runs. Two local RTSP sessions also stopped and finalized,
+  with 19 and 15 frames. Camera verification retained structured metadata only.
+- The inference environment passed 656 tests with seven skips. The lightweight
+  environment passed 613 tests with eight skips. Both met the 100% shared-core
+  coverage gate. All six Node tests, Ruff lint, Ruff format, and Git whitespace checks
+  passed. A focused rerun passed 13 lifecycle and hardware checks. The next step is
+  protected review of the existing pull request into develop. Remote RTSP and
+  long-duration resource qualification remain release checks.

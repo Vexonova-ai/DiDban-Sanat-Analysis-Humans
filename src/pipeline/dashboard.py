@@ -21,7 +21,7 @@ from uuid import uuid4
 from zipfile import ZipFile
 
 from src.detection.live_video_reader import LiveSource
-from src.pipeline.configuration import LIVE_RETENTION_OFF
+from src.pipeline.configuration import LIVE_RETENTION_OFF, runtime_hardware
 from src.pipeline.person_explorer import InvalidManifest, PersonExplorer, open_file, session_summary
 from src.pipeline.preview import PreviewFrame, PreviewStore
 from src.pipeline.profiling import RunProfiler
@@ -59,7 +59,7 @@ RUN_FIELDS = (
     "mask_opacity",
 )
 
-# Presets change only presentation and retention. Inference settings remain configured.
+# Legacy API options. The dashboard uses RunOptions defaults and explicit retention.
 PROCESSING_PRESETS = {
     "performance": {
         "export_video": False,
@@ -181,7 +181,12 @@ class JobManager:
     ) -> str:
         """Schedule an explicit source while preserving the single-job boundary."""
         with self.lock:
-            if self.thread is not None and self.thread.is_alive():
+            if (
+                self.thread is not None
+                and self.thread.is_alive()
+                and self._preview_job is not None
+                and self.jobs[self._preview_job]["state"] == "running"
+            ):
                 raise ValueError("An analysis is already running. Stop it or wait for completion.")
             if isinstance(upload, LiveSource):
                 video = upload
@@ -253,7 +258,7 @@ class JobManager:
         profiler = None
         try:
             if isinstance(self.runner, VideoRunner):
-                profiler = RunProfiler()
+                profiler = RunProfiler(detailed=not isinstance(video, LiveSource))
                 # Sample the system and physical GPUs without resetting CUDA allocator peaks.
                 with ResourceSampler(
                     "auto", interval=options.resource_sample_interval, wait_for_first=False
@@ -298,8 +303,8 @@ class JobManager:
                     resource_profile=sampler.report(),
                 )
                 self._telemetry = None
-        emit(result)
         self.explorer.remember(key)
+        emit(result)
 
     def explorer_jobs(self) -> list[tuple[str, str]]:
         """Read job IDs and states without copying live analysis records."""
@@ -526,6 +531,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         "confirmation_frames": defaults.confirmation_frames,
                     }
                 )
+            elif path == "/api/hardware":
+                self._json(runtime_hardware())
             elif re.fullmatch(r"/api/jobs/[a-f0-9]{32}", path):
                 query = parse_qs(urlparse(self.path).query, keep_blank_values=True)
                 offset = query.get("gallery_from")
@@ -834,8 +841,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 if not all(check["ready"] for check in self.server.checks):
                     raise ValueError("Model setup is incomplete. See the readiness panel.")
                 defaults = self.server.manager.defaults
-                if data.get("max_frames", defaults.max_frames) is None:
-                    raise ValueError("Frame limit must be between 1 and 20,000")
                 preset = data.get("preset", "custom")
                 if not isinstance(preset, str) or (
                     preset != "custom" and preset not in PROCESSING_PRESETS

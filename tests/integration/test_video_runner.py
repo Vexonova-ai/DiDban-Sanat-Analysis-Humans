@@ -2,6 +2,7 @@
 
 import csv
 import json
+import multiprocessing
 import signal
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -139,7 +140,6 @@ def test_live_interruption_finalizes_processed_prefix(tmp_path, input_video, mon
         tmp_path / "interrupted",
         RunOptions(
             device="cpu",
-            max_frames=8,
             live_reconnect_attempts=1,
             warmup_models=False,
             **LIVE_RETENTION_OFF,
@@ -154,15 +154,47 @@ def test_live_interruption_finalizes_processed_prefix(tmp_path, input_video, mon
     assert (tmp_path / "interrupted/results.zip").is_file()
 
 
+def test_continuous_camera_exceeds_previous_cap_and_releases_workers(
+    tmp_path, input_video, monkeypatch
+):
+    monkeypatch.setattr(live_module, "_capture_worker", mock_opencv_worker)
+    runner = VideoRunner(ModelPaths(input_video, input_video))
+    options = RunOptions(device="cpu", warmup_models=False, **LIVE_RETENTION_OFF)
+    original_children = {child.pid for child in multiprocessing.active_children()}
+    for frames in (305, 3):
+        cancel = Event()
+        root = tmp_path / f"camera-{frames}"
+
+        def present(_image, status, *, frames=frames, cancel=cancel):
+            if status["frames"] == frames:
+                cancel.set()
+
+        result = runner.run(
+            LiveSource(0), root, options, lambda _: None, cancel, frame_sink=present
+        )
+        assert result["frames"] == frames and result["total"] is None
+        assert result["termination_reason"] == "cancelled" and result["source_state"] == "stopped"
+        assert {child.pid for child in multiprocessing.active_children()} == original_children
+        with ZipFile(root / "results.zip") as archive:
+            assert archive.testzip() is None
+            assert json.loads(archive.read("persons.json"))["processed_frames"] == frames
+
+
 def test_cli_live_source_defaults_and_explicit_retention(tmp_path, input_video, monkeypatch):
     monkeypatch.setattr(live_module, "_capture_worker", mock_opencv_worker)
     options_seen = []
     original_run = VideoRunner.run
 
-    def run(self, source, root, options, *args, **kwargs):
+    def run(self, source, root, options, emit, cancel, **kwargs):
         options_seen.append(options)
         assert isinstance(source, LiveSource)
-        return original_run(self, source, root, options, *args, **kwargs)
+
+        def present(_image, status):
+            if status["frames"] == 2:
+                cancel.set()
+
+        kwargs["frame_sink"] = present
+        return original_run(self, source, root, options, emit, cancel, **kwargs)
 
     monkeypatch.setattr(VideoRunner, "run", run)
     common = [
@@ -172,16 +204,15 @@ def test_cli_live_source_defaults_and_explicit_retention(tmp_path, input_video, 
         str(input_video),
         "--no-reid",
         "--no-fashion",
-        "--max-frames",
-        "2",
         "--device",
         "cpu",
         "--output",
         str(tmp_path / "cli-live"),
         "--no-warmup-models",
     ]
-    assert analyze_main(common) == 0
-    assert analyze_main([*common, "--export", "--format", "avi", "--read-timeout", "3"]) == 0
+    assert analyze_main(common) == 130
+    assert analyze_main([*common, "--export", "--format", "avi", "--read-timeout", "3"]) == 130
+    assert all(options.max_frames is None for options in options_seen)
     assert all(not getattr(options_seen[0], field) for field in LIVE_RETENTION_OFF)
     assert options_seen[1].export_video and not options_seen[1].save_crops
     assert options_seen[1].live_read_timeout == 3
@@ -711,11 +742,11 @@ def test_standalone_headless_processing_and_optional_export(
         str(output),
     ]
     if export:
-        args += ["--export", "--format", "avi", "--max-frames", "8"]
+        args += ["--export", "--format", "avi"]
     assert analyze_main(args) == 0
     (session,) = output.iterdir()
     report = json.loads((session / "report.json").read_text())
-    assert report["frames"] == (8 if export else 25)
+    assert report["frames"] == 25 and report["termination_reason"] == "decoder_end"
     assert report["device"] == "cpu" and report["display_wait_seconds"] == 0
     assert report["video"] == ("annotated.avi" if export else None)
     with ZipFile(session / "results.zip") as archive:
@@ -725,7 +756,7 @@ def test_standalone_headless_processing_and_optional_export(
         capture = cv2.VideoCapture(str(session / "annotated.avi"))
         try:
             assert capture.isOpened() and capture.read()[0]
-            assert capture.get(cv2.CAP_PROP_FRAME_COUNT) == 8
+            assert capture.get(cv2.CAP_PROP_FRAME_COUNT) == 25
         finally:
             capture.release()
     else:
@@ -1317,6 +1348,34 @@ def test_repeated_runs_reuse_models_without_reusing_identities(tmp_path, input_v
     assert runner._inference is models
     runner.run(input_video, tmp_path / "cpu", RunOptions(device="cpu"), lambda _: None, Event())
     assert runner._inference is not models
+
+
+def test_auto_cuda_startup_failure_retries_fp32_on_cpu_before_processing(
+    tmp_path, input_video, monkeypatch
+):
+    attempts = []
+
+    class Detector(SyntheticDetector):
+        def __init__(self, *args, device, **kwargs):
+            self.device = device
+            attempts.append(device)
+
+        def warmup(self, size):
+            if self.device == "cuda":
+                raise RuntimeError("CUDA out of memory")
+
+    monkeypatch.setattr("src.pipeline.video_runner.resolve_device", lambda _: "cuda")
+    monkeypatch.setattr("src.detection.person_detector.PersonDetector", Detector)
+    events = []
+    profiler = RunProfiler()
+    report = VideoRunner(ModelPaths(input_video, input_video)).run(
+        input_video, tmp_path / "fallback", RunOptions(), events.append, Event(), profiler=profiler
+    )
+    assert attempts == ["cuda", "cpu"]
+    assert report["state"] == "completed" and report["frames"] == 25
+    assert report["device"] == "cpu" and report["precision"] == "fp32"
+    assert any(event.get("hardware_fallback") for event in events)
+    assert profiler.report()["failure_stage"] is None
 
 
 def test_model_warmup_runs_once_per_compatible_runtime_and_resets_session_state(

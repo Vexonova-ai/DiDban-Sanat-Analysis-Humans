@@ -24,8 +24,8 @@ uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --hea
 # Use the optional standalone FFmpeg executable discovered on PATH.
 uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --headless --device cuda --export --format mp4 --encoder auto
 
-# Live visualization and MJPG AVI export, limited to 300 frames.
-uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --live --export --format avi --max-frames 300
+# Live visualization and MJPG AVI export.
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --live --export --format avi
 
 # Explicit CPU and custom configuration, detector settings and output directory.
 uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --device cpu --config configs/pipeline.yaml --image-size 320 --confidence 0.2 --output outputs/cli
@@ -44,14 +44,14 @@ or HTTPS video stream. Omit the URL after `--stream` to enter it without termina
 or saving it in shell history. Network capture uses the OpenCV FFmpeg backend.
 
 ```powershell
-uv run --no-sync python -m scripts.analyze_video --camera 0 --live --max-frames 300
+uv run --no-sync python -m scripts.analyze_video --camera 0 --live
 uv run --no-sync python -m scripts.analyze_video --stream --headless --read-timeout 5 --reconnect-attempts 2
 ```
 
 Launching either command opens the selected source. Ctrl+C cancels headless capture.
-In the OpenCV window, Q, Esc, or closing the window stops capture. Live processing defaults
-to a 300-frame limit and metadata-only retention. Explicit `--save-*` or `--export` flags
-enable the selected outputs. Limits range from 1 to 20,000 frames per live session.
+In the OpenCV window, Q, Esc, or closing the window stops capture. Live input runs
+continuously with metadata-only retention by default. Explicit `--save-*` or `--export`
+flags enable the selected outputs.
 
 Set `live.open_timeout`, `live.read_timeout`, `live.reconnect_attempts`, and
 `live.fallback_fps` in the pipeline YAML or override them with `--open-timeout`,
@@ -115,8 +115,7 @@ sequential/threaded comparisons, use [the benchmark command](benchmark.md).
 | `--ffmpeg-path PATH` | Optional path to a standalone FFmpeg executable, discovered on PATH when unset. |
 | `--output PATH` | Parent session directory, default `outputs/cli`. |
 | `--output-width 0\|640\|1280\|1920` | Maximum rendered width, default 1280; 0 preserves source size. |
-| `--max-frames N` | Optional limit from 1 to 20,000; omission processes the entire decodable input. |
-| `--device auto\|cpu\|cuda` | Override the configured device. Auto resolves to CUDA when available. |
+| `--device auto\|cpu\|cuda` | Override the configured device. Auto checks the CUDA FP32 runtime and falls back to CPU when needed. |
 | `--config PATH` | Runtime YAML, default `configs/pipeline.yaml`. |
 | `--detector-weights PATH` | Local YOLO checkpoint, default `weights/yolov8n.pt`. |
 | `--reid-weights PATH` / `--reid-model NAME` | Local OSNet weights and model variant. |
@@ -160,10 +159,10 @@ private and outside Git. On cancellation after processing starts, partial result
 an optional partial video are finalized. Exit codes are 0 for completion, 130 for
 cooperative cancellation, 2 for invalid arguments/configuration, and 1 for runtime failure.
 
-When decoding stops before the positive source frame count and before the requested
-frame limit, the session fails with `decoder_ended_before_reported_count`. Any verified
-video and structured results cover the processed prefix. The CLI exits with code 1.
-Reaching the configured frame limit exits with code 0. OpenCV reports EOF and some
+A file runs through EOF. When decoding stops before the positive source frame count,
+the session fails with `decoder_ended_before_reported_count`. Any verified video and
+structured results cover the processed prefix. The CLI exits with code 1.
+OpenCV reports EOF and some
 decoding errors using the same return value, and container counts can be inaccurate.
 The report's `source_frame_count_status` identifies matched, unavailable, underreported,
 unverified, or potentially overreported/incomplete metadata. EOF with unavailable

@@ -24,7 +24,7 @@ Use `storage.save_crops`, `save_masks`, `save_overlays`, `save_preview`, and `sa
 ## Cameras and streams
 
 ```powershell
-uv run --no-sync python -m scripts.analyze_video --camera 0 --live --max-frames 300
+uv run --no-sync python -m scripts.analyze_video --camera 0 --live
 uv run --no-sync python -m scripts.analyze_video --stream --headless --read-timeout 5 --reconnect-attempts 2
 ```
 
@@ -40,7 +40,7 @@ live:
   fallback_fps: 30.0
 ```
 
-The CLI overrides are `--open-timeout`, `--read-timeout`, `--reconnect-attempts`, and `--fallback-fps`. Timeouts are in seconds. Retries share one session budget. Live input has unknown duration and defaults to a 300-frame limit. In the loopback dashboard, select the camera or stream under **Input source**, then select **Start live analysis**. Use **Stop live analysis** to cancel. Capture delivery rate, processing throughput, and export playback rate are separate measurements.
+The CLI overrides are `--open-timeout`, `--read-timeout`, `--reconnect-attempts`, and `--fallback-fps`. Timeouts are in seconds. Retries share one session budget. Live input has unknown duration and runs until stopped or the reconnect budget is exhausted. In the loopback dashboard, select the camera or stream under **Input source**, then select **Start Analysis**. Use **Stop live analysis** to cancel. Capture delivery rate, processing throughput, and export playback rate are separate measurements.
 
 ## Person Explorer and troubleshooting
 

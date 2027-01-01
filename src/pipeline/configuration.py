@@ -1,6 +1,8 @@
 """Validated runtime settings shared by programmatic and dashboard callers."""
 
 import math
+import os
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,7 +22,7 @@ LIVE_RETENTION_OFF = {
 class RunOptions:
     """Per-run settings; the first three positional arguments remain compatible."""
 
-    max_frames: int | None = 300
+    max_frames: int | None = None
     device: str = "auto"
     output_width: int = 1280
     queue_size: int = 8
@@ -225,10 +227,48 @@ def resolve_device(requested: str) -> str:
         return "cpu"
     try:
         import torch
-    except ModuleNotFoundError:
-        cuda_available = False
-    else:
+
         cuda_available = torch.cuda.is_available()
+        if requested == "auto" and cuda_available:
+            # Verify a real FP32 operation. Enumeration alone can succeed with an
+            # incompatible driver, unsupported device, or exhausted allocator.
+            torch.ones(1, dtype=torch.float32, device="cuda").add_(1).item()
+    except (ImportError, OSError, RuntimeError, AssertionError):
+        cuda_available = False
     if requested == "cuda" and not cuda_available:
         raise ValueError("CUDA was requested but is unavailable in the local PyTorch runtime")
     return "cuda" if cuda_available else "cpu"
+
+
+def runtime_hardware() -> dict:
+    """Describe CPU capacity and CUDA-visible devices without loading models."""
+    cpu_threads = os.cpu_count()
+    try:
+        import psutil
+    except ImportError:
+        pass
+    else:
+        with suppress(psutil.Error, OSError, AttributeError, NotImplementedError):
+            cpu_threads = len(psutil.Process().cpu_affinity()) or cpu_threads
+    hardware = {"cpu_threads": cpu_threads, "cuda_devices": [], "precision": "fp32"}
+    try:
+        import torch
+
+        if not torch.cuda.is_available():
+            return hardware
+        for index in range(torch.cuda.device_count()):
+            try:
+                props = torch.cuda.get_device_properties(index)
+            except (RuntimeError, AssertionError):
+                continue
+            hardware["cuda_devices"].append(
+                {
+                    "index": index,
+                    "name": props.name,
+                    "memory_bytes": props.total_memory,
+                    "capability": [props.major, props.minor],
+                }
+            )
+    except (ImportError, OSError, RuntimeError, AssertionError):
+        pass
+    return hardware

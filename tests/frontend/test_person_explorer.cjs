@@ -58,7 +58,6 @@ async function launchDashboard({preferences = {}, sessions = [], jobs = {}, arch
     elements.set(id, element);
   }
   elements.get('sourceKind').value = 'file';
-  elements.get('previewFps').value = '0';
   const response = (data, status = 200) => ({status, ok: status === 200, json: async () => data});
   const fetch = async path => {
     const {pathname} = new URL(path, 'http://localhost');
@@ -111,18 +110,21 @@ test('active jobs resume, completed jobs show results, and archived sessions ope
   const current = await launchDashboard({
     preferences,
     sessions: [{id: active, state: 'running'}],
-    jobs: {[active]: {id: active, state: 'running', frames: 10, gallery_offset: 0}},
+    jobs: {[active]: {id: active, state: 'running', source_kind: 'camera', frames: 10, gallery_offset: 0}},
   });
   assert.deepEqual(current.lookedUp, [active]);
   assert.equal(current.get('stopButton').hidden, false);
+  assert.equal(current.get('stopButton').textContent, t('Stop live analysis'));
+  assert.equal(current.get('progressBar').hidden, true);
   assert.equal(current.storage.get('didban-job'), active);
   const completed = await launchDashboard({
     preferences,
-    jobs: {[saved]: {id: saved, state: 'completed', frames: 10, gallery_offset: 0}},
+    jobs: {[saved]: {id: saved, state: 'completed', frames: 10, total: 10, gallery_offset: 0}},
   });
   assert.equal(completed.get('stateBadge').textContent, t('completed'));
   assert.equal(completed.get('sessionResults').hidden, false);
   assert.equal(completed.get('stopButton').hidden, true);
+  assert.equal(completed.get('progressBar').attributes['aria-valuenow'], '100');
   const archive = await launchDashboard({preferences, archived: [saved]});
   assert.deepEqual(archive.opened, [saved]);
   assert.equal(archive.get('stateBadge').textContent, t('Saved session'));

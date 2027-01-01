@@ -277,12 +277,35 @@ def test_oversized_upload_and_invalid_settings(service):
     for settings in (
         {"max_frames": True},
         {"max_frames": -1},
-        {"max_frames": None},
         {"device": "wrong"},
         {"save_crops": "false"},
         {"retain_uploads": 1},
     ):
         assert request(service, "POST", "/api/jobs", json.dumps(settings), headers)[0] == 400
+
+
+@pytest.mark.parametrize("settings", [{}, {"max_frames": None}])
+def test_dashboard_uses_full_file_and_continuous_live_defaults(service, settings):
+    headers = credentials(service)
+    _, _, body = request(service, "GET", "/api/health", headers=headers)
+    defaults = json.loads(body)["defaults"]
+    assert defaults["max_frames"] is None and defaults["detector_precision"] == "fp32"
+    assert defaults["export_video"] and defaults["save_masks"] and defaults["save_crops"]
+    _, _, uploaded = request(service, "POST", "/api/uploads", b"video", headers)
+    upload = json.loads(uploaded)["upload_id"]
+    for source in ({"upload_id": upload}, {"source": {"type": "camera", "index": 0}}):
+        code, _, body = request(
+            service, "POST", "/api/jobs", json.dumps(source | settings), headers
+        )
+        assert code == 202
+        key = json.loads(body)["id"]
+        options = service.manager.snapshot(key)["options"]
+        assert options["max_frames"] is None and options["detector_precision"] == "fp32"
+        assert options["fashion_enabled"] and options["use_reid"]
+        assert options["save_masks"] == ("upload_id" in source)
+        assert request(service, "POST", f"/api/jobs/{key}/cancel", b"{}", headers)[0] == 200
+        service.manager.thread.join(5)
+        assert service.manager.state(key) == "cancelled"
 
 
 def test_interrupted_upload_is_removed(service):

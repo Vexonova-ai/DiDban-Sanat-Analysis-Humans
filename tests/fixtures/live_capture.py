@@ -41,7 +41,7 @@ def mock_opencv_worker(pipe, buffer, target, open_timeout, read_timeout):
                 sleep(30)
             if target == 1 and self.index > 1:
                 return False, None
-            return True, np.full((32, 32, 3), self.index, dtype=np.uint8)
+            return True, np.full((32, 32, 3), self.index % 256, dtype=np.uint8)
 
         def release(self):
             pass

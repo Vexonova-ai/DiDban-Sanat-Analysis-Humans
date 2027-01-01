@@ -57,14 +57,8 @@ def build_parser(*, legacy: bool = False, benchmark: bool = False) -> argparse.A
     parser.add_argument("--fashion-model", default=FASHION_MODEL)
     parser.add_argument("--fashion-revision", default=FASHION_REVISION)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"))
-    parser.add_argument(
-        "--max-frames",
-        type=int,
-        default=300 if legacy or benchmark else None,
-        help="Limit processed frames (default: 300)"
-        if legacy or benchmark
-        else "Limit processed frames (default: entire file or 300 live frames)",
-    )
+    if legacy or benchmark:
+        parser.add_argument("--max-frames", type=int, default=300, help="Test frame limit")
     parser.add_argument(
         "--output",
         type=Path,
@@ -177,7 +171,7 @@ def load_run_options(args: argparse.Namespace) -> tuple[ModelPaths, RunOptions]:
     options = replace(
         defaults,
         **{key: value for key, value in overrides.items() if value is not None},
-        max_frames=defaults.max_frames if live and args.max_frames is None else args.max_frames,
+        max_frames=getattr(args, "max_frames", None),
         output_width=args.output_width,
         export_video=args.export,
         video_format=args.format or defaults.video_format,

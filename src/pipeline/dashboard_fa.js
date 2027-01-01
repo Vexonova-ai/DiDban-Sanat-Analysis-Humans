@@ -2,6 +2,16 @@
 (() => {
 'use strict';
 const messages = {
+  "Saved outputs": "خروجی‌های ذخیره‌شده",
+  "Inference hardware": "سخت‌افزار پردازش",
+  "Automatic analysis uses FP32. CUDA is selected only if the runtime is usable.": "تحلیل خودکار با دقت ⁦FP32⁩ اجرا می‌شود. در صورت آماده بودن محیط ⁦CUDA⁩، پردازش روی کارت گرافیک انجام می‌شود.",
+  "CUDA startup failed; using CPU.": "راه‌اندازی ⁦CUDA⁩ موفق نبود. تحلیل روی ⁦CPU⁩ ادامه می‌یابد.",
+  "Checking hardware…": "در حال بررسی سخت‌افزار…",
+  "CPU · {0} logical processors": "⁦CPU⁩ · {0} پردازندهٔ منطقی",
+  "{0} VRAM · compute capability {1}": "حافظهٔ گرافیکی {0} · قابلیت محاسباتی {1}",
+  "CUDA is unavailable. Automatic analysis uses the CPU.": "⁦CUDA⁩ در دسترس نیست. تحلیل خودکار روی ⁦CPU⁩ اجرا می‌شود.",
+  "Hardware information unavailable.": "اطلاعات سخت‌افزار در دسترس نیست.",
+  "Live capture ended unexpectedly.": "دریافت تصویر از منبع زنده به‌طور ناگهانی متوقف شد.",
   "Retry loading person": "تلاش دوباره",
   "Stored files": "فایل‌های ذخیره‌شده",
   "Analysis information": "اطلاعات تحلیل",
@@ -299,7 +309,7 @@ const messages = {
   "The previous session is unavailable. Select another video.": "نشست قبلی در دسترس نیست. ویدئوی دیگری انتخاب کنید.",
   "Connection interrupted. Retrying…": "ارتباط قطع شد. در حال تلاش دوباره…",
   "Network stream": "پخش شبکه",
-  "Ready to connect. Image and video retention are off.": "تصاویر و ویدئوی زنده به‌صورت پیش‌فرض ذخیره نمی‌شوند.",
+  "Ready to connect. Image and video retention are off.": "گزارش تحلیل زنده ذخیره می‌شود. برای نگهداری تصویر یا ویدئو، گزینه‌های بخش خروجی‌ها را فعال کنید.",
   "Live input ready": "ورودی زنده آماده است",
   "Start live analysis to open the selected source.": "برای اتصال به منبع منتخب، تحلیل زنده را شروع کنید.",
   "Ready": "آمادهٔ شروع",

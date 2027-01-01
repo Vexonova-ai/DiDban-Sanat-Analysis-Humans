@@ -50,6 +50,26 @@ class ModelPaths:
     fashion_revision: str = FASHION_REVISION
 
 
+def _cuda_startup_failure(error: BaseException) -> bool:
+    """Recognize CUDA runtime failures without swallowing model or checkpoint errors."""
+    errors = (
+        "cuda out of memory",
+        "no kernel image is available",
+        "invalid device function",
+        "cublas_status_alloc_failed",
+        "cudnn_status_alloc_failed",
+        "cuda driver version is insufficient",
+        "cuda error: initialization error",
+        "cuda-capable device(s) is/are busy",
+    )
+    current: BaseException | None = error
+    while current is not None:
+        if any(message in str(current).lower() for message in errors):
+            return True
+        current = current.__cause__
+    return False
+
+
 class VideoRunner:
     """Run each video with independent tracker, gallery, buffer and storage state."""
 
@@ -88,10 +108,6 @@ class VideoRunner:
                 profiler.begin()
             try:
                 if isinstance(video, LiveSource):
-                    if options.max_frames is None:
-                        raise ValueError(
-                            "Live capture requires a frame limit between 1 and 20,000."
-                        )
                     live = LiveVideoReader(
                         video,
                         cancel,
@@ -225,120 +241,156 @@ class VideoRunner:
                 "termination_reason": live.failure_code,
                 "error": live.failure,
             }
-        device = resolve_device(options.device)
-        half = False
-        if options.detector_precision == "fp16" and device == "cuda":
-            import torch
 
-            half = torch.cuda.get_device_capability() >= (7, 0)
-        tracking_mode = "ByteTrack + OSNet" if options.use_reid else "ByteTrack only"
-        settings_status = {
-            "device": device,
-            "requested_device": options.device,
-            "precision": "fp16" if half else "fp32",
-            "requested_detector_precision": options.detector_precision,
-            "tracking_mode": tracking_mode,
-            "confirmation_frames": options.confirmation_frames,
-            "fashion_enabled": options.fashion_enabled,
-            "execution_mode": options.execution_mode,
-        }
-        cancelled_before_processing.update(settings_status)
-        emit({"phase": "Loading models", "total": total, "input_fps": fps, **settings_status})
-        # Cache inference only, keyed by effective settings, never per-video identity state.
-        inference_key = (
-            self.models,
-            device,
-            half,
-            options.detector_confidence,
-            options.detector_image_size,
-            options.use_reid,
-            options.fashion_enabled,
-        )
-        settings_status["model_cache_reused"] = (
-            self._inference is not None and self._inference_key == inference_key
-        )
-        load_seconds = warmup_seconds = 0.0
-        if self._inference is None or self._inference_key != inference_key:
-            self._inference = None
-            self._inference_key = None
-            self._inference_warmed = False
-            load_started = perf_counter()
-            if cancel.is_set():
-                return cancelled_before_processing
-            detection = DetectionStage(
-                PersonDetector(
-                    self.models.detector,
-                    conf=options.detector_confidence,
-                    image_size=options.detector_image_size,
-                    device=device,
-                ),
-                FramePreprocessor(),
-            )
-            if cancel.is_set():
-                return cancelled_before_processing
-            if half:
-                detection.detector.half = True
-            reid = None
-            if options.use_reid:
-                reid = ReIDModel(
-                    ReIDConfig(
-                        weights_path=str(self.models.reid),
-                        model_name=self.models.reid_model,
-                        device=device,
-                    )
-                )
-            if cancel.is_set():
-                return cancelled_before_processing
-            fashion = None
-            if options.fashion_enabled:
-                fashion = FashionModel(
-                    device=device,
-                    model_id=self.models.fashion_model,
-                    local_files_only=True,
-                    revision=self.models.fashion_revision,
-                    attributes=AttributeExtractor(colors=True),
-                )
-            self._inference = detection, reid, fashion
-            self._inference_key = inference_key
-            load_seconds = perf_counter() - load_started
-            if profiler is not None:
-                profiler.model_load_seconds = load_seconds
-        if cancel.is_set():
-            return cancelled_before_processing
-        detection, reid, fashion = self._inference
-        if options.warmup_models and not self._inference_warmed:
-            emit({"phase": "Warming models"})
-            warmup_started = perf_counter()
-            size = (
-                tuple(int(value) for value in source_size)
-                if all(math.isfinite(value) and value >= 1 for value in source_size)
-                else (options.detector_image_size, options.detector_image_size)
-            )
-            try:
-                warmed_any = False
-                for model, arguments in ((detection.detector, (size,)), (reid, ()), (fashion, ())):
-                    if cancel.is_set():
-                        return cancelled_before_processing
-                    warmup = getattr(model, "warmup", None)
-                    if callable(warmup):
-                        warmup(*arguments)
-                        warmed_any = True
-                if device == "cuda" and warmed_any:
-                    import torch
+        def prepare_models(
+            device: str,
+        ) -> (
+            "tuple[dict, DetectionStage, ReIDModel | None, "
+            "FashionModel | None, bool, float, float] | None"
+        ):
+            """Prepare the chosen runtime before any frames or artifacts are committed."""
+            half = False
+            if options.detector_precision == "fp16" and device == "cuda":
+                import torch
 
-                    torch.cuda.synchronize()
-                self._inference_warmed = True
-            except BaseException:
+                half = torch.cuda.get_device_capability() >= (7, 0)
+            tracking_mode = "ByteTrack + OSNet" if options.use_reid else "ByteTrack only"
+            settings_status = {
+                "device": device,
+                "requested_device": options.device,
+                "precision": "fp16" if half else "fp32",
+                "requested_detector_precision": options.detector_precision,
+                "tracking_mode": tracking_mode,
+                "confirmation_frames": options.confirmation_frames,
+                "fashion_enabled": options.fashion_enabled,
+                "execution_mode": options.execution_mode,
+            }
+            cancelled_before_processing.update(settings_status)
+            emit({"phase": "Loading models", "total": total, "input_fps": fps, **settings_status})
+            # Cache inference only, keyed by effective settings, never per-video identity state.
+            inference_key = (
+                self.models,
+                device,
+                half,
+                options.detector_confidence,
+                options.detector_image_size,
+                options.use_reid,
+                options.fashion_enabled,
+            )
+            settings_status["model_cache_reused"] = (
+                self._inference is not None and self._inference_key == inference_key
+            )
+            load_seconds = warmup_seconds = 0.0
+            if self._inference is None or self._inference_key != inference_key:
                 self._inference = None
                 self._inference_key = None
                 self._inference_warmed = False
+                load_started = perf_counter()
+                if cancel.is_set():
+                    return None
+                detection = DetectionStage(
+                    PersonDetector(
+                        self.models.detector,
+                        conf=options.detector_confidence,
+                        image_size=options.detector_image_size,
+                        device=device,
+                    ),
+                    FramePreprocessor(),
+                )
+                if cancel.is_set():
+                    return None
+                if half:
+                    detection.detector.half = True
+                reid = None
+                if options.use_reid:
+                    reid = ReIDModel(
+                        ReIDConfig(
+                            weights_path=str(self.models.reid),
+                            model_name=self.models.reid_model,
+                            device=device,
+                        )
+                    )
+                if cancel.is_set():
+                    return None
+                fashion = None
+                if options.fashion_enabled:
+                    fashion = FashionModel(
+                        device=device,
+                        model_id=self.models.fashion_model,
+                        local_files_only=True,
+                        revision=self.models.fashion_revision,
+                        attributes=AttributeExtractor(colors=True),
+                    )
+                self._inference = detection, reid, fashion
+                self._inference_key = inference_key
+                load_seconds = perf_counter() - load_started
                 if profiler is not None:
-                    profiler.fail("model_warmup")
+                    profiler.model_load_seconds = load_seconds
+            if cancel.is_set():
+                return None
+            detection, reid, fashion = self._inference
+            if options.warmup_models and not self._inference_warmed:
+                emit({"phase": "Warming models"})
+                warmup_started = perf_counter()
+                size = (
+                    tuple(int(value) for value in source_size)
+                    if all(math.isfinite(value) and value >= 1 for value in source_size)
+                    else (options.detector_image_size, options.detector_image_size)
+                )
+                try:
+                    warmed_any = False
+                    for model, arguments in (
+                        (detection.detector, (size,)),
+                        (reid, ()),
+                        (fashion, ()),
+                    ):
+                        if cancel.is_set():
+                            return None
+                        warmup = getattr(model, "warmup", None)
+                        if callable(warmup):
+                            warmup(*arguments)
+                            warmed_any = True
+                    if device == "cuda" and warmed_any:
+                        import torch
+
+                        torch.cuda.synchronize()
+                    self._inference_warmed = True
+                except BaseException as error:
+                    self._inference = None
+                    self._inference_key = None
+                    self._inference_warmed = False
+                    if profiler is not None and not (
+                        options.device == "auto"
+                        and device == "cuda"
+                        and _cuda_startup_failure(error)
+                    ):
+                        profiler.fail("model_warmup")
+                    raise
+                finally:
+                    warmup_seconds = perf_counter() - warmup_started
+                    if profiler is not None:
+                        profiler.model_warmup_seconds = warmup_seconds
+            return settings_status, detection, reid, fashion, half, load_seconds, warmup_seconds
+
+        device = resolve_device(options.device)
+        use_cpu = False
+        try:
+            prepared = prepare_models(device)
+        except Exception as error:
+            if options.device != "auto" or device != "cuda" or not _cuda_startup_failure(error):
                 raise
-            finally:
-                warmup_seconds = perf_counter() - warmup_started
-                if profiler is not None:
-                    profiler.model_warmup_seconds = warmup_seconds
+            use_cpu = True
+        if use_cpu:
+            # Drop the failed cache before retrying with the same models on CPU.
+            self._inference = None
+            self._inference_key = None
+            self._inference_warmed = False
+            device = "cpu"
+            emit({"hardware_fallback": "CUDA startup failed; using CPU."})
+            prepared = prepare_models(device)
+        if prepared is None:
+            return cancelled_before_processing
+        settings_status, detection, reid, fashion, half, load_seconds, warmup_seconds = prepared
 
         def update_precision() -> None:
             if half and not detection.detector.half and settings_status["precision"] == "fp16":
@@ -587,7 +639,9 @@ class VideoRunner:
                                 image,
                                 {
                                     "frames": frames,
-                                    "total": total,
+                                    "total": total
+                                    if total is not None and frames <= total
+                                    else None,
                                     "input_fps": fps,
                                     "processing_fps": frames / elapsed if elapsed else 0,
                                     "device": device,
@@ -695,7 +749,7 @@ class VideoRunner:
         elif live is not None:
             termination = live.failure_code or "live_disconnected"
             state = "failed"
-            error = live.failure or "Live capture stopped before the frame limit."
+            error = live.failure or "Live capture ended unexpectedly."
         elif source_count is not None and decoded_frames < source_count:
             termination = "decoder_ended_before_reported_count"
             state = "failed"
@@ -711,6 +765,7 @@ class VideoRunner:
             error = "The video contains no decodable frames."
         else:
             termination = "decoder_end"
+            total = decoded_frames
             if source_count == decoded_frames:
                 count_status = "matched"
             elif source_count is None:

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from src.pipeline.configuration import RunOptions, resolve_device
+from src.pipeline.configuration import RunOptions, resolve_device, runtime_hardware
 
 
 def test_configuration_defaults() -> None:
@@ -209,7 +209,11 @@ def test_invalid_yaml_configuration(tmp_path, contents):
 
 @pytest.mark.parametrize("available", [False, True])
 def test_resolve_device_reports_actual_cuda_availability(monkeypatch, available):
-    torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: available))
+    torch = SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: available),
+        float32=object(),
+        ones=lambda *_, **__: SimpleNamespace(add_=lambda _: SimpleNamespace(item=lambda: 2)),
+    )
     monkeypatch.setitem(sys.modules, "torch", torch)
     assert resolve_device("cpu") == "cpu"
     assert resolve_device("auto") == ("cuda" if available else "cpu")
@@ -218,3 +222,26 @@ def test_resolve_device_reports_actual_cuda_availability(monkeypatch, available)
     else:
         with pytest.raises(ValueError, match="CUDA was requested"):
             resolve_device("cuda")
+
+
+def test_unusable_cuda_falls_back_and_hardware_inventory_keeps_device_details(monkeypatch):
+    def fail(*_, **__):
+        raise RuntimeError("CUDA driver error")
+
+    gpu = SimpleNamespace(name="Test GPU", total_memory=6 * 1024**3, major=8, minor=9)
+    torch = SimpleNamespace(
+        cuda=SimpleNamespace(
+            is_available=lambda: True,
+            device_count=lambda: 1,
+            get_device_properties=lambda _: gpu,
+        ),
+        float32=object(),
+        ones=fail,
+    )
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    assert resolve_device("auto") == "cpu"
+    hardware = runtime_hardware()
+    assert hardware["precision"] == "fp32"
+    assert hardware["cuda_devices"] == [
+        {"index": 0, "name": gpu.name, "memory_bytes": gpu.total_memory, "capability": [8, 9]}
+    ]
