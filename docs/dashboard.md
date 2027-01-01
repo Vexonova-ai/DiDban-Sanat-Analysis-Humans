@@ -7,6 +7,8 @@ the browser remains responsive while models load and frames are processed.
 Open <http://127.0.0.1:8765>. The interface is Persian and right-to-left. It
 serves [Vazirmatn v33.003](https://github.com/rastikerdar/vazirmatn/releases/tag/v33.003)
 locally under the bundled [SIL Open Font License](../src/pipeline/fonts/OFL.txt).
+The original Bina Sanat Veera logo is served locally in the header navigation and
+as the browser favicon.
 Model names, identifiers, file paths, and stored filenames retain their original
 representation. The Persian display catalog is in
 [`dashboard_fa.js`](../src/pipeline/dashboard_fa.js).
@@ -23,27 +25,35 @@ Open the printed local URL. Keep the terminal running. Stop it with Ctrl+C.
 The Windows `start_dashboard.cmd` launcher runs the same command.
 Use `--port 8766` if the default port is occupied; open the newly printed URL.
 
-1. Check that all enabled model-readiness indicators say READY. Explicitly disabled
-   optional stages are marked OFF.
+1. On first launch, use the source panel to start an analysis. The header shows
+   whether the models are ready and opens Technical Diagnostics for details.
 2. Choose or drop a video, up to 512 MB. MP4 is recommended for the original browser
    preview; AVI/MOV/MKV support depends on installed browser and decoder codecs.
-3. Select a processing preset and start with 300 frames and Auto compute.
-   Auto selects CUDA when available.
-4. Select Run analysis. Inspect live progress, anonymous session IDs and confirmations.
-5. Compare Original and Analysis. The latest annotated preview is available during
+3. Choose Start Analysis next to the source controls. Open Advanced Settings to
+   change the processing mode, frame limit, or device. The defaults are 300 frames
+   and automatic device selection, which uses CUDA when available.
+4. Follow analysis progress, anonymous session IDs and confirmations.
+5. Compare the original video and analysis result. When enabled, the annotated preview is available during
    processing, and retained WebM or compatible H.264 MP4 output supports playback when processing completes.
    Review anonymous confirmation cards, garment prevalence and dominant color counts.
-6. Open Preview, export and image retention to control whether video, crops, overlays, masks,
-   final preview and source upload are retained. The session export panel provides
+6. Use Advanced Settings to control whether video, crops, overlays, masks,
+   final preview and source upload are retained. The downloads panel provides
    individual JSON/CSV files, the annotated video when enabled, and the complete ZIP.
+
+Session History opens the saved results and per-person files. On reload, the dashboard
+reattaches to an active analysis if one is running. Otherwise it restores the previous
+selection when the in-memory job or saved results are available. A missing previous
+selection and a temporary loading failure have different messages. The latter
+provides a retry action.
 
 ## Live input
 
-Select **Local camera** or **RTSP, HTTP, or HTTPS stream** in Input source. Enter the
+Select **Local camera** or **Network stream** in the source panel. Enter the
 OpenCV camera index or an authorized stream URL, then select **Start live analysis**.
 The dashboard opens the source only after that action. **Stop live analysis** cancels
 the capture. The Analysis tab uses the existing local JPEG preview and shows the
-connection state, delivered capture FPS, processing FPS, and any source error.
+connection state and any source error. Technical Diagnostics shows delivered capture
+FPS, processing FPS, and the browser preview rate.
 
 Live selection sets a 30 FPS preview ceiling and clears image and video retention settings.
 The actual rate depends on capture, processing and browser delivery. Set the preview
@@ -52,7 +62,7 @@ worker queues each hold at most one waiting packet by default. Set `live.queue_s
 to adjust this bound up to `pipeline.queue_size`. A slow consumer applies backpressure.
 Every delivered frame retains its order. A capture driver or network source can
 buffer or lose frames before OpenCV returns them, outside the application counters.
-Choose retention explicitly in Analysis controls if you need saved images or video.
+Choose retention explicitly in Advanced Settings if you need saved images or video.
 The browser clears the stream URL after starting the job. The server keeps it out of
 status, reports, and capture diagnostics. Structured results remain local.
 
@@ -251,16 +261,19 @@ the requested detector precision, effective precision and runtime model dtypes.
 
 ### Person Explorer
 
-Open **Person Explorer** below the anonymous person gallery. Choose the active run or a
-saved dashboard session from this server's output directory. The session selector and
-person lists are paged. Enter part of an anonymous ID and select a semantic category
-to combine the filters. An anonymous ID applies only to its own session.
+Open **Session History** from the header or below the analysis results. The session
+cards show the recorded status, source type, save time, analyzed count, and processing
+duration when available. Select a session to browse its people in a paged gallery.
+Enter part of an anonymous ID and select a segmentation category to combine the
+filters. An anonymous ID applies only to its own session.
 
-Select a person to see source-frame provenance, available attributes, and retained
-artifacts. Expand **Extracted regions**, **Category masks**, or **Artifact folders**
-to browse their contents. Thumbnails load on demand. Select an image to open its
-original size, or select **Download person ZIP** to package the available files with
-their session-relative paths.
+The selected person's overview shows the source crop, indexed parsing mask, and
+segmentation overlay when retained. Use the remaining tabs for semantic regions,
+individual category masks, clothing attributes, source-frame provenance, and stored
+files. The selected tab loads image thumbnails on demand. Open an image for the
+original-resolution viewer, which supports zoom, fullscreen, image navigation, and
+download. **Download person ZIP** packages available files with their session-relative
+paths. The stored-files tab also offers individual downloads.
 
 The active list updates from the dashboard's existing job polling when new confirmed
 people appear. The final manifest can also include unconfirmed observations, which
@@ -272,6 +285,11 @@ when they were saved. Disabled retention and missing files have explicit states.
 The explorer discovers session directories directly under the dashboard output root
 on first use. New completed dashboard jobs are indexed automatically. Use
 **Refresh sessions** after copying supported dashboard sessions into the output root.
+The explorer requests paged card metadata from the existing endpoints. Historical
+summary fields are cached by manifest revision. Gallery thumbnails reference the
+selected source frame and report unavailable images when no declared crop or overlay
+is accessible. Indexed mask thumbnails use nearest-neighbor sampling to preserve
+their label values.
 File access uses only paths declared for the selected session and person. The explorer
 rejects traversal and symbolic links in artifact paths.
 

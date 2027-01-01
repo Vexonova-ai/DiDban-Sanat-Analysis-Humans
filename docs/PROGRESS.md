@@ -1682,3 +1682,49 @@ accounts for ten seconds of the 13.37-second source.
 - Next steps are protected review following PR #28, longer controlled live runs,
   authorized network-stream qualification and labeled accuracy evaluation.
   The offline throughput target remains open.
+
+## Persian dashboard usability checkpoint
+
+- Reorganized the RTL dashboard around the source and start or stop controls. Moved
+  detailed settings, model status, resource metrics and stage timing behind
+  disclosure controls. Updated the central Persian catalog and served the original
+  Bina Sanat Veera JPEG locally for navigation and the favicon.
+- A fresh browser opens on a neutral preview. Startup distinguishes empty history,
+  a missing prior selection and a retryable loading failure. Active jobs reconnect
+  to their controls, in-memory completed jobs restore the results view, and retained
+  sessions from a previous service instance open in Session History. These paths use
+  existing job and explorer endpoints.
+- Chrome verified desktop layouts at 1,440 and 1,366 pixels and mobile layouts at
+  390 and 320 pixels. A fresh launch, empty history, missing selection, simulated
+  service failure with retry, completed reload, and archived restore were exercised.
+  A 48-frame CUDA run confirmed three people. For one selected person, all 20
+  available files matched the retained bytes and the original image matched the
+  declared source frame. The browser reattached to an active loopback MJPEG stream
+  and stopped it through the live control. The live run used retention defaults.
+- Pytest passed 650 tests with seven skips and 100% shared-core coverage. All six
+  Node tests, Ruff lint, Ruff format, and the Git whitespace check passed. Chrome
+  screenshots and generated validation files are under ignored output paths.
+- This checkpoint covers the dashboard and loopback validation. Physical cameras,
+  remote RTSP or HTTPS sources, and long-running qualification remain outside its
+  validation. The next step is review of the dashboard in the existing integration
+  workflow.
+
+## Person Explorer workspace checkpoint
+
+- Replaced the session selector with paged summary cards and the ID list with a
+  visual gallery. Added six tabs, a zoomable image viewer, and individual downloads
+  beside the person archive. Session metadata is limited to recorded fields.
+  Existing explorer routes provide optional card projections and keep the original
+  responses for other callers. Manifests and stored artifacts retain their formats.
+- Chrome checks used two saved sessions, including a CUDA run with three analyzed
+  people. All six tabs, session switching and refresh, combined filters, selected
+  person and frame references, image navigation and zoom, and individual and ZIP
+  downloads were exercised. All 20 declared files for the selected person matched the
+  retained bytes. The enlarged viewer filled the browser viewport when headless
+  Chrome declined native fullscreen permission.
+- Layout checks at 1,440, 1,366, 820, 390, and 320 pixels found no page-width overflow.
+  Browser screenshots are under the ignored output directory. Sessions with disabled
+  retention display a missing-image state and keep their available metadata.
+- Pytest passed 651 tests with seven skips and 100% shared-core coverage. The six
+  Node tests and Ruff lint, format, and Git whitespace checks passed. The next step
+  is dashboard review in the existing branch workflow.

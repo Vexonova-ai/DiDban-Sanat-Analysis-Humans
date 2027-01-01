@@ -43,6 +43,8 @@ def test_persian_dashboard_assets_are_served_locally(service):
     code, _, body = request(service, "GET", "/")
     assert code == 200 and b'<html lang="fa" dir="rtl">' in body
     assert b'<script src="/dashboard_fa.js">' in body
+    assert b'href="/dashboard.css"' in body
+    assert b'<link rel="icon" type="image/jpeg" href="/bina_sanat_veera_logo.jpg">' in body
     headers = credentials(service)
     code, media, locale = request(service, "GET", "/dashboard_fa.js", headers=headers)
     assert code == 200 and media["Content-Type"] == "text/javascript; charset=utf-8"
@@ -50,6 +52,12 @@ def test_persian_dashboard_assets_are_served_locally(service):
     code, media, font = request(service, "GET", "/fonts/vazirmatn.woff2", headers=headers)
     assert code == 200 and media["Content-Type"] == "font/woff2"
     assert font.startswith(b"wOF2")
+    code, media, css = request(service, "GET", "/dashboard.css", headers=headers)
+    assert code == 200 and media["Content-Type"] == "text/css; charset=utf-8"
+    assert b".source-actions" in css
+    code, media, logo = request(service, "GET", "/bina_sanat_veera_logo.jpg", headers=headers)
+    assert code == 200 and media["Content-Type"] == "image/jpeg"
+    assert logo.startswith(b"\xff\xd8")
 
 
 def test_upload_run_cancel_and_range_download(service):

@@ -4,181 +4,123 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DiDban | Human analytics</title>
-<style>
-@font-face { font-family:Vazirmatn; src:url("/fonts/vazirmatn.woff2") format("woff2"); font-weight:100 900; font-display:swap; }
-:root {
-  color-scheme: dark; --bg:#0b111a; --panel:#111b28; --surface:#182434;
-  --line:#28384b; --text:#e5edf5; --muted:#9aacbf; --accent:#4cd7ba;
-  --dim:#12382f; --warn:#f5c46b; --danger:#ff8693;
-  font:14px/1.65 Vazirmatn,Tahoma,system-ui,sans-serif;
-}
-* { box-sizing:border-box; } [hidden] { display:none !important; }
-body { margin:0; background:var(--bg); color:var(--text); }
-h1,h2,h3,p { margin:0; } h1 { font-size:clamp(23px,3vw,34px); font-weight:650;  }
-h2 { font-size:16px; font-weight:600; } h3 { font-size:14px; }
-small,.muted { color:var(--muted); } small { font-size:12px; }
-button,input,select { font:inherit; } button { cursor:pointer; }
-button:disabled { cursor:not-allowed; opacity:.5; }
-:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
-.mono,.number { font-variant-numeric:tabular-nums; } .mono { font-family:Consolas,monospace; }
-.number { font-size:27px; font-weight:600; } .unit { font-size:14px; color:var(--muted); font-weight:400; }
-header { min-height:64px; display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--line); padding:12px clamp(16px,4vw,48px); background:#101926; gap:12px; }
-.brand { display:flex; align-items:center; gap:12px; font-size:19px; font-weight:700; }
-.mark { width:32px; height:32px; display:grid; place-items:center; border:1px solid #347a70; background:var(--dim); color:var(--accent); border-radius:8px; font-size:20px; }
-.brand small { font-weight:400; border-inline-start:1px solid var(--line); padding-inline-start:12px; }
-.badge { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line); background:var(--surface); padding:6px 10px; border-radius:6px; font-size:12px; color:var(--muted); white-space:nowrap; }
-.badge::before { content:''; width:7px; height:7px; border-radius:50%; background:currentColor; }
-.badge.running,.badge.completed,.badge.ready { color:var(--accent); border-color:#326f60; background:var(--dim); }
-.badge.failed,.badge.missing { color:var(--danger); } .badge.cancelled { color:var(--warn); }
-main { max-width:1600px; margin:auto; padding:24px clamp(14px,3vw,40px) 36px; }
-.heading { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:22px; }
-.heading p { color:var(--muted); margin-top:5px; }
-.metrics { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px; margin-bottom:18px; }
-.metric,.panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; min-width:0; }
-.metric:last-child { grid-column:span 2; } .metric { padding:15px 16px; display:grid; gap:4px; } .metric label { color:var(--muted); font-size:12px; }
-.layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(270px,335px); gap:16px; align-items:start; }
-.column { display:grid; gap:16px; min-width:0; }
-.panel-heading { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:15px 17px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
-.body { padding:16px; } .row { display:flex; align-items:center; justify-content:space-between; gap:10px; } .stack { display:grid; gap:13px; }
-button,.button { padding:9px 13px; border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--text); text-decoration:none; display:inline-flex; align-items:center; justify-content:center; min-height:36px; font-weight:600; }
-button:hover:not(:disabled),.button:hover { border-color:#668097; background:#203248; }
-.primary { color:#06291f; background:var(--accent); border-color:var(--accent); }
-.primary:hover:not(:disabled) { background:#80ead3; border-color:#80ead3; }
-.danger { color:var(--danger); border-color:#66424d; }
-.tabs { display:flex; gap:4px; background:var(--bg); padding:3px; border-radius:7px; }
-.tabs button { border:0; background:transparent; color:var(--muted); min-height:30px; padding:5px 10px; font-size:12px; }
-.tabs button[aria-pressed=true] { color:var(--text); background:var(--surface); }
-.media { position:relative; width:100%; min-width:0; min-height:220px; max-height:min(53vh,540px); aspect-ratio:16/9; background:#060b12; display:grid; place-items:center; overflow:hidden; }
-.media.drag { outline:2px dashed var(--accent); outline-offset:-5px; }
-.media video,.media img { width:100%; height:100%; object-fit:contain; position:absolute; inset:0; }
-.placeholder { display:grid; justify-items:center; gap:12px; padding:22px; text-align:center; color:var(--muted); }
-.placeholder strong { font-size:18px; color:var(--text); }
-.upload-icon { color:var(--accent); font-size:35px; border:1px dashed #476677; width:60px; height:60px; display:grid; place-items:center; border-radius:10px; }
-.media-foot { padding:12px 16px; border-top:1px solid var(--line); font-size:12px; color:var(--muted); }
-#fileName { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } #previewFrame { white-space:nowrap; }
-.progress { padding:16px; border-top:1px solid var(--line); display:grid; gap:10px; }
-.track { height:7px; border-radius:4px; background:#23344a; overflow:hidden; }
-.fill { height:100%; width:0; background:var(--accent); border-radius:4px; }
-.pipeline { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
-.stage { display:grid; gap:6px; border:1px solid var(--line); border-radius:7px; padding:12px; }
-.stage strong { font-size:13px; } .stage .mono { color:var(--accent); }
-.queues { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:15px; }
-.queue { display:grid; gap:7px; font-size:12px; }
-label.field { display:grid; gap:6px; font-size:13px; color:var(--muted); }
-input[type=number],input[type=search],input[type=password],select { color:var(--text); background:#0b1420; border:1px solid var(--line); border-radius:6px; min-width:0; width:100%; padding:10px; }
-input[type=checkbox] { accent-color:var(--accent); }
-.check { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:13px; }
-details { border-top:1px solid var(--line); padding-top:12px; } summary { cursor:pointer; } details .stack { margin-top:12px; }
-.buttons { display:grid; gap:8px; } .models { display:grid; gap:10px; }
-.model { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; font-size:13px; }
-.model small { display:block; margin-top:3px; } .model-status { color:var(--accent); font-size:11px; }
-.model-status.missing { color:var(--danger); }
-.resource { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
-.resource div { display:grid; gap:4px; } .resource strong { font-size:17px; font-variant-numeric:tabular-nums; }
-.resource small { font-size:11px; }
-.resource-gpu { grid-column:1/-1; border-top:1px solid var(--line); padding-top:12px; }
-.analytics { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
-.analytics h3 { margin-bottom:10px; } .analytics>small { grid-column:1/-1; }
-.bars { display:grid; gap:10px; } .bar-row { display:grid; gap:5px; font-size:12px; }
-.bar-row .track { height:5px; } .bar-row .row span:last-child { white-space:nowrap; color:var(--muted); }
-.colors,.chips { display:flex; flex-wrap:wrap; gap:7px; }
-.chip { display:inline-flex; align-items:center; gap:5px; padding:5px 7px; border:1px solid var(--line); background:var(--surface); border-radius:5px; font-size:12px; overflow-wrap:anywhere; }
-.swatch { width:10px; height:10px; border-radius:50%; border:1px solid #6f8192; flex-shrink:0; }
-.gallery { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(205px,100%),1fr)); gap:12px; }
-.explorer>summary { cursor:pointer; padding:14px 16px; font-size:16px; font-weight:700; }
-.explorer[open]>summary { border-bottom:1px solid var(--line); }
-.explorer-layout { display:grid; grid-template-columns:minmax(155px,1fr) minmax(0,2.4fr); gap:16px; align-items:start; }
-.explorer-layout>* { min-width:0; }
-.explorer-people { display:grid; gap:5px; }
-.explorer-people button { text-align:start; }
-.explorer-people button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); }
-.explorer-thumbnails { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr)); gap:10px; }
-.explorer-thumb { margin:0; min-width:0; overflow-wrap:anywhere; }
-.explorer-thumb button { width:100%; padding:0; overflow:hidden; background:#0b141e; }
-.explorer-thumb img { display:block; width:100%; height:130px; object-fit:contain; }
-.explorer-thumb figcaption { margin:4px 0; }
-.explorer-tree, .explorer-tree ul { margin:4px 0; padding-inline-start:16px; overflow-wrap:anywhere; }
-.explorer-tree .file-path { direction:ltr; unicode-bidi:isolate; overflow-wrap:anywhere; }
-.explorer-tree button { text-align:start; max-width:100%; overflow-wrap:anywhere; }
-.explorer-fields { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:5px 10px; margin:9px 0; overflow-wrap:anywhere; }
-.explorer-fields dd { margin:0; }
-.explorer-fields dt { color:var(--muted); }
-.explorer-detail details { overflow-wrap:anywhere; }
-.explorer-dialog { max-width:min(94vw,1100px); max-height:90vh; color:inherit; background:#0e1723; border:1px solid var(--line); border-radius:12px; }
-.explorer-dialog::backdrop { background:#000b; }
-.explorer-dialog img { display:block; max-width:100%; max-height:72vh; object-fit:contain; margin:auto; }
-.explorer-thumb .indexed-mask,.explorer-dialog .indexed-mask { filter:brightness(12); }
-@media(max-width:680px) { .explorer-layout { grid-template-columns:minmax(0,1fr); } }
-.person { border:1px solid var(--line); border-radius:8px; overflow:hidden; display:grid; align-content:start; background:#0e1723; }
-.person img { width:100%; height:190px; object-fit:contain; background:#070d15; }
-.person .body { display:grid; gap:10px; padding:13px; } .person .provenance { border-top:1px solid var(--line); padding-top:8px; display:grid; gap:4px; } .person details .chips { margin-top:8px; } .legend-dot { display:inline-block; width:9px; height:9px; border-radius:2px; margin-inline-end:5px; } .preset-note { line-height:1.55; padding:10px; background:var(--surface); border-radius:6px; } .track-legend { display:flex; flex-wrap:wrap; gap:12px; padding:8px 16px; border-top:1px solid var(--line); color:var(--muted); font-size:12px; } .person button { font-size:12px; margin:7px; }
-.empty { color:var(--muted); font-size:13px; padding:14px 0; }
-.exports { display:flex; gap:8px; flex-wrap:wrap; } .exports a { font-size:12px; }
-.alert { padding:12px 16px; margin-bottom:16px; border:1px solid #76505b; border-radius:8px; background:#301d29; color:#ffd2d7; white-space:pre-wrap; overflow-wrap:anywhere; }
-footer { text-align:center; color:var(--muted); font-size:12px; padding:24px 12px; }
-@media(max-width:1050px) { .metric:last-child { grid-column:auto; } .metrics { grid-template-columns:repeat(3,minmax(0,1fr)); } .layout { grid-template-columns:minmax(0,1fr) 285px; } .pipeline { gap:6px; } .stage { padding:9px; } }
-@media(max-width:760px) { header { min-height:58px; padding:12px 14px; } .brand small { display:none; } .layout { grid-template-columns:minmax(0,1fr); } .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; } .metric { padding:12px; } .heading { align-items:flex-start; } .heading p { font-size:12px; } .media { min-height:190px; } .queues,.analytics,.pipeline { grid-template-columns:1fr; } .media-foot { flex-wrap:wrap; } }
-@media(max-width:760px) { .media { min-height:240px; max-height:none; } .layout>.column { display:contents; } .layout .panel { order:2; } .layout .column:first-child>.panel:first-child { order:0; } .controls>.panel:first-child { order:1; } .controls>.panel:last-child { order:1; } }
-[dir=ltr] { unicode-bidi:isolate; }
-input[dir=ltr] { text-align:start; }
-.model strong,.model .technical { overflow-wrap:anywhere; }
-#fileName,#deviceValue { unicode-bidi:plaintext; }
-@media(max-width:480px) { .heading { flex-wrap:wrap; } .stage { min-width:0; } }
-</style>
+<link rel="icon" type="image/jpeg" href="/bina_sanat_veera_logo.jpg">
+<link rel="stylesheet" href="/dashboard.css">
 </head>
 <body>
-<header><div class="brand"><span class="mark" aria-hidden="true">◈</span> <bdi dir="ltr">DiDban</bdi> <small>Human analytics</small></div><span class="badge" id="readyBadge">Checking models</span></header>
-<main>
-<div class="heading"><div><h1>Video analysis</h1><p>Person detection, anonymous tracking and clothing segmentation</p></div><span class="badge" id="stateBadge">Idle</span></div>
+<header class="site-header">
+  <div class="header-inner">
+    <nav class="navigation" aria-label="Dashboard navigation">
+      <a class="brand" href="#workspace"><img src="/bina_sanat_veera_logo.jpg" width="64" height="64" alt="Bina Sanat Veera"><span>DiDban dashboard</span></a>
+      <a href="#workspace" class="nav-link">Video analysis</a>
+      <a href="#personExplorer" class="nav-link" id="historyLink">Session history</a>
+    </nav>
+    <a class="badge" id="readyBadge" href="#diagnostics">Checking models</a>
+  </div>
+</header>
+<main id="workspace">
+<div class="heading"><div><h1>Video analysis</h1><p>Choose a source to detect people, track them anonymously and analyze clothing.</p></div><span class="badge" id="stateBadge" role="status">Idle</span></div>
 <div class="alert" id="alert" role="alert" hidden></div>
+<div class="layout">
+<section class="panel source-panel"><div class="panel-heading"><h2>Input source</h2></div><div class="body stack">
+<label class="field">Source type<select id="sourceKind"><option value="file">Video file</option><option value="camera">Local camera</option><option value="stream">RTSP, HTTP, or HTTPS stream</option></select></label>
+<label class="field" id="cameraField" hidden>Camera index<input id="cameraIndex" type="number" dir="ltr" min="0" max="2147483647" step="1" value="0"></label>
+<label class="field" id="streamField" hidden>Stream URL<input id="streamUrl" type="password" dir="ltr" spellcheck="false" autocomplete="off" maxlength="2048"></label>
+<div id="fileControls" class="stack">
+  <button id="chooseButton" class="file-button">Choose video</button>
+  <small id="uploadLimit">Up to 512 MB</small>
+</div>
+<small id="connectionNote" aria-live="polite" hidden></small>
+<div class="source-actions"><button class="primary" id="runButton" disabled>Run analysis</button><button class="danger" id="stopButton" hidden>Cancel analysis</button></div><small id="sessionNotice" role="status" hidden></small>
+<button id="sessionRetry" hidden>Retry loading session</button>
+<details class="settings"><summary>Analysis settings</summary><div class="stack"><label class="field">Processing preset<select id="preset"><option value="performance">Performance Mode</option><option value="visual">Visual Analysis Mode</option><option value="full_export">Full Export Mode</option><option value="custom">Custom settings</option></select></label><small class="preset-note" id="presetNote">Metadata only with optional lightweight preview. Prioritizes throughput.</small><label class="field">Compute device<select id="device"><option value="auto">Auto (GPU if available)</option><option value="cpu">CPU</option><option value="cuda">CUDA GPU</option></select></label><label class="field">Detector precision<select id="detectorPrecision"><option value="fp32">FP32</option><option value="fp16">FP16 · CUDA (experimental)</option></select></label><small>FP32 preserves reference outputs. FP16 can change selected crops and masks.</small><label class="field">Output width<select id="outputWidth"><option value="1280">1280 px</option><option value="640">640 px</option><option value="1920">1920 px</option><option value="0">Original resolution</option></select></label><small>Limits exported video size independently of preview resolution.</small><label class="field">Frame limit<input id="maxFrames" type="number" dir="ltr" min="1" max="20000" value="300" required></label><h3>Preview, export and image retention</h3><label class="field">Preview longest side (px)<input id="previewMaxSide" type="number" dir="ltr" min="160" max="1920" value="960" required></label><label class="field">Preview update rate (FPS)<input id="previewFps" type="number" dir="ltr" min="0" max="30" step="0.5" value="2" required></label><small>Preview rates above 2 FPS increase image encoding and polling. Zero disables live preview.</small><label class="check"><input type="checkbox" id="draw_boxes">Draw track boxes and ID labels</label><label class="check"><input type="checkbox" id="draw_masks">Draw current-frame masks</label><label class="field">Mask opacity (0–1)<input id="maskOpacity" type="number" dir="ltr" value="0.55" min="0" max="1" step="0.05" required></label><label class="check"><input type="checkbox" id="export_video">Save annotated video</label><label class="field">Video format<select id="videoFormat"><option value="mp4">MP4 · H.264</option><option value="webm">WebM · VP8</option><option value="avi">AVI · MJPEG</option></select></label><label class="field">Encoder<select id="videoEncoder"><option value="auto">Auto (runtime probe)</option><option value="software">Software</option><option value="nvenc">NVIDIA NVENC (MP4)</option><option value="opencv">OpenCV</option></select></label><small id="encoderNote">Auto probes compatible backends. Video export adds encoding and final verification time.</small><label class="check"><input type="checkbox" id="save_crops">Save source crops</label><label class="check"><input type="checkbox" id="save_overlays">Save segmentation overlays</label><label class="check"><input type="checkbox" id="save_masks">Save garment masks</label><label class="check"><input type="checkbox" id="save_preview">Keep final preview</label><label class="check"><input type="checkbox" id="retain_uploads">Retain uploaded video</label><small>Structured JSON and CSV reports are always available. Retain private images only when needed.</small><small id="settingsNote">Anonymous IDs are scoped to one video session.</small></div></details></div></section>
+<section class="panel preview-panel"><div class="panel-heading"><h2>Video workspace</h2><div class="tabs" id="videoTabs" role="group" aria-label="Video view" hidden><button id="sourceTab" aria-pressed="true" disabled>Original</button><button id="analysisTab" aria-pressed="false" disabled>Analysis</button></div></div>
+<div id="dropzone" class="media"><div class="placeholder" id="dropContent"><span class="media-icon" aria-hidden="true"></span><strong>Video preview</strong><span>Choose a video or drop it here.</span></div><video id="sourceVideo" aria-label="Original video" controls playsinline dir="ltr" hidden></video><img id="liveImage" alt="Latest annotated frame" hidden><video id="resultVideo" aria-label="Annotated video" controls playsinline dir="ltr" hidden></video><div id="waiting" class="placeholder" hidden><span class="media-icon" aria-hidden="true"></span><strong id="waitingText">Preparing analysis</strong><small id="waitingNote">Annotated frames will appear here.</small><a class="button preview-download" id="completedDownload" hidden download>Download session results</a></div></div>
+<input id="fileInput" type="file" accept="video/*,.avi,.mkv,.mov,.webm" hidden>
+<div class="media-foot row" id="mediaFoot" hidden><span id="fileName">Local video input</span><span id="previewFrame" class="mono">No preview</span></div>
+<div class="track-legend" id="trackLegend" hidden><span id="confirmedLegend"><i class="legend-dot" style="background:#4cd7ba"></i>C · Confirmed ID</span><span id="pendingLegend"><i class="legend-dot" style="background:#f5c46b"></i>P · Pending ID</span><span id="idLegend">ID = anonymous session ID · T = tracker ID</span><span id="maskLegend">Masks appear only on their selected source frame.</span></div><div id="progressPanel" class="progress" hidden><div class="row"><strong id="phaseText">Preparing analysis</strong><span class="mono" id="progressText">0 frames</span></div><div class="track" role="progressbar" aria-label="Analysis progress" aria-valuemin="0" aria-valuemax="100" id="progressBar"><div class="fill" id="progressFill"></div></div><small id="progressNote">Model initialization may take a moment.</small></div></section>
+</div>
+<div id="sessionResults" class="results" hidden>
 <section class="metrics" aria-label="Session metrics">
 <div class="metric"><label>Frames processed</label><div class="number" id="framesValue">—</div><small id="frameTotal">Awaiting video</small></div>
 <div class="metric"><label>Active tracks</label><div class="number" id="activeValue">—</div><small id="activeDetail">Latest processed frame</small></div><div class="metric"><label>Confirmed session IDs</label><div class="number" id="confirmedValue">—</div><small id="peopleValue">— observed IDs</small></div><div class="metric"><label>Analyzed identities</label><div class="number" id="analyzedValue">—</div><small>Clothing analysis completed</small></div>
-<div class="metric"><label>Processing throughput</label><div class="number"><span id="speedValue">—</span> <span class="unit">fps</span></div><small id="sourceFps">Source: — fps</small></div>
-<div class="metric"><label>Mean frame latency</label><div class="number"><span id="latencyValue">—</span> <span class="unit">ms</span></div><small id="latestLatency">Latest: — ms</small></div>
-<div class="metric"><label>Preview display rate</label><div class="number"><span id="displayValue">—</span> <span class="unit">fps</span></div><small>Browser image updates</small></div><div class="metric"><label>Encoder submission rate</label><div class="number"><span id="encodeValue">—</span> <span class="unit">fps</span></div><small id="encoderDetail">Video export disabled</small></div><div class="metric"><label>Processing time / total wall time</label><div class="number"><span id="elapsedValue">—</span> <span class="unit">s</span></div><small id="wallValue">Total: — s</small><small id="deviceValue">Device: —</small></div>
 </section>
-<div class="layout">
-<div class="column">
-<section class="panel"><div class="panel-heading"><h2>Video workspace</h2><div class="tabs" aria-label="Video view"><button id="sourceTab" aria-pressed="true" disabled>Original</button><button id="analysisTab" aria-pressed="false" disabled>Analysis</button></div></div>
-<div id="dropzone" class="media"><div class="placeholder" id="dropContent"><span class="upload-icon" aria-hidden="true">↑</span><strong>Choose a video to analyze</strong><span>Drop a video here or browse local files.</span><button class="primary" id="chooseButton">Choose video</button><small id="uploadLimit">Up to 512 MB</small></div><video id="sourceVideo" aria-label="Original video" controls playsinline dir="ltr" hidden></video><img id="liveImage" alt="Latest annotated frame" hidden><video id="resultVideo" aria-label="Annotated video" controls playsinline dir="ltr" hidden></video><div id="waiting" class="placeholder" hidden><span class="upload-icon" aria-hidden="true">◈</span><strong id="waitingText">Preparing analysis</strong><small id="waitingNote">Annotated frames will appear here.</small><a class="button primary" id="completedDownload" hidden download>Download session results</a></div></div>
-<input id="fileInput" type="file" accept="video/*,.avi,.mkv,.mov,.webm" hidden>
-<div class="media-foot row"><span id="fileName">Local video input</span><span id="previewFrame" class="mono">No preview</span></div>
-<div class="track-legend" id="trackLegend" hidden><span id="confirmedLegend"><i class="legend-dot" style="background:#4cd7ba"></i>C · Confirmed ID</span><span id="pendingLegend"><i class="legend-dot" style="background:#f5c46b"></i>P · Pending ID</span><span id="idLegend">ID = anonymous session ID · T = tracker ID</span><span id="maskLegend">Masks appear only on their selected source frame.</span></div><div id="progressPanel" class="progress" hidden><div class="row"><strong id="phaseText">Preparing analysis</strong><span class="mono" id="progressText">0 frames</span></div><div class="track" role="progressbar" aria-label="Analysis progress" aria-valuemin="0" aria-valuemax="100" id="progressBar"><div class="fill" id="progressFill"></div></div><small id="progressNote">Model initialization may take a moment.</small></div></section>
-<section class="panel"><div class="panel-heading"><h2>Pipeline monitoring</h2><span class="muted" id="pipelineMode">Waiting for analysis</span></div><div class="body stack"><div class="pipeline"><div class="stage"><strong>Decode &amp; detect</strong><span class="mono" id="detectionTime">— ms / call</span><small id="detectionCalls">—</small></div><div class="stage"><strong>Track &amp; confirm</strong><span class="mono" id="trackingTime">— ms / call</span><small id="trackingCalls">—</small></div><div class="stage"><strong>Fashion &amp; output</strong><span class="mono" id="fashionTime">— ms / person</span><small id="renderTime">Render: —</small></div></div><div class="queues"><div class="queue"><div class="row"><span>Detection → tracking</span><span id="queueDetection" class="mono">—</span></div><div class="track"><div class="fill" id="queueDetectionBar"></div></div><small id="queueDetectionPeak">Peak: —</small></div><div class="queue"><div class="row"><span>Tracking → output</span><span id="queueTracking" class="mono">—</span></div><div class="track"><div class="fill" id="queueTrackingBar"></div></div><small id="queueTrackingPeak">Peak: —</small></div></div><small>Mean host-observed stage time. Frame latency includes queue waits. Live GPU timing uses normal execution without per-call synchronization.</small></div></section>
 <section class="panel" id="analytics"><div class="panel-heading"><h2>Clothing analytics</h2><span id="analyticsCount" class="muted">— analyzed</span></div><div class="body analytics"><div><h3>Category prevalence</h3><div id="categoryBars" class="bars"><p class="empty">Awaiting clothing results.</p></div></div><div><h3>Dominant garment colors</h3><div id="colorCounts" class="colors"><p class="empty">Awaiting clothing results.</p></div></div><small>Prevalence uses analyzed session identities. Garments count as present when they cover at least 1% of the selected crop. Smaller predicted regions remain visible in segmentation details. Colors are approximate.</small></div></section>
 <section class="panel"><div class="panel-heading"><h2>Anonymous person gallery</h2><span class="badge" id="resultsCount">0 confirmed</span></div><div class="body"><p class="empty" id="resultsEmpty">Confirmed identities appear here after sufficient valid tracked observations.</p><div id="resultsGrid" class="gallery"></div><small id="galleryNote" hidden>Each card records the selected source frame and confirmation frame.</small></div></section>
-<details class="panel explorer" id="personExplorer"><summary>Person Explorer</summary>
-  <div class="body stack">
-    <label class="field">Session<select id="explorerSession"><option value="">Choose a session</option></select></label>
-    <div class="row"><small id="explorerSessionsStatus" role="status"></small><div class="buttons"><button id="explorerSessionsMore" hidden>More sessions</button><button id="explorerRefresh">Refresh sessions</button></div></div>
-    <div class="explorer-layout">
-      <div class="stack">
-        <label class="field">Person ID<input id="explorerQuery" type="search" dir="ltr" inputmode="numeric" maxlength="32"></label>
-        <label class="field">Semantic category<select id="explorerCategory"><option value="">All categories</option></select></label>
-        <small id="explorerPeopleStatus" role="status">Choose a session to list people.</small>
-        <div class="explorer-people" id="explorerPeople" aria-label="People in selected session"></div>
-        <div class="row" id="explorerPaging" hidden><button id="explorerPrev" aria-label="Previous people">Previous</button><small id="explorerPageLabel"></small><button id="explorerNext" aria-label="Next people">Next</button></div>
+<section class="panel"><div class="panel-heading"><h2>Session exports</h2></div><div class="body stack"><p class="muted" id="exportNote">Exports become available after processing.</p><div class="exports" id="exportLinks"></div></div></section>
+</div>
+<details class="panel explorer" id="personExplorer">
+  <summary>Person Explorer</summary>
+  <div class="explorer-workspace">
+    <section class="explorer-history" aria-labelledby="explorerHistoryTitle">
+      <div class="explorer-bar">
+        <h2 id="explorerHistoryTitle">Session history</h2>
+        <div class="explorer-actions">
+          <button id="explorerSessionsMore" type="button" hidden>More sessions</button>
+          <button id="explorerRefresh" type="button">Refresh sessions</button>
+        </div>
       </div>
-      <div class="stack explorer-detail" id="explorerDetail" aria-live="polite"><p class="empty">Select a person to view artifacts.</p></div>
+      <div id="explorerSessions" class="explorer-sessions" role="group" aria-labelledby="explorerHistoryTitle"></div>
+      <p id="explorerSessionsStatus" class="explorer-notice" role="status" hidden></p>
+    </section>
+    <div class="explorer-layout" id="explorerWorkspace" hidden>
+      <section class="explorer-gallery" aria-labelledby="explorerGalleryTitle">
+        <div class="explorer-bar">
+          <h2 id="explorerGalleryTitle">People gallery</h2>
+          <small id="explorerPageLabel" role="status"></small>
+        </div>
+        <div class="explorer-filters">
+          <label class="field">Search by ID<input id="explorerQuery" type="search" dir="ltr" inputmode="numeric" maxlength="32"></label>
+          <label class="field">Semantic category<select id="explorerCategory"><option value="">All categories</option></select></label>
+        </div>
+        <p id="explorerPeopleStatus" class="explorer-notice" role="status" hidden></p>
+        <div class="explorer-people" id="explorerPeople" role="group" aria-labelledby="explorerGalleryTitle"></div>
+        <div class="explorer-actions" id="explorerPaging" hidden>
+          <button id="explorerPrev" type="button" aria-label="Previous people">Previous</button>
+          <button id="explorerNext" type="button" aria-label="Next people">Next</button>
+        </div>
+      </section>
+      <section class="explorer-detail" id="explorerDetail" aria-label="Person details"></section>
     </div>
   </div>
 </details>
-<dialog id="explorerImageDialog" class="explorer-dialog" aria-labelledby="explorerImageTitle"><div class="row"><h3 id="explorerImageTitle"></h3><button id="explorerCloseImage">Close</button></div><p id="explorerImageStatus" role="status"></p><img id="explorerFullImage" alt=""></dialog>
+<dialog id="explorerImageDialog" class="explorer-dialog" aria-labelledby="explorerImageTitle">
+  <div id="explorerViewerShell" class="viewer-shell">
+  <div class="viewer-header">
+    <div><h3 id="explorerImageTitle"></h3><p id="explorerImageStatus" role="status"></p></div>
+    <button id="explorerCloseImage" type="button" autofocus>Close</button>
+  </div>
+  <div class="viewer-stage" id="explorerImageStage" tabindex="0" aria-label="Image viewer">
+    <div class="viewer-canvas" id="explorerImageCanvas"><img id="explorerFullImage" alt=""></div>
+  </div>
+  <div class="viewer-toolbar">
+    <div class="explorer-actions">
+      <button id="explorerImagePrev" type="button" aria-label="Previous image">Previous</button>
+      <span id="explorerImagePosition" class="viewer-position" aria-live="polite"></span>
+      <button id="explorerImageNext" type="button" aria-label="Next image">Next</button>
+    </div>
+    <div class="explorer-actions">
+      <button id="explorerZoomIn" type="button" aria-label="Zoom in">+</button>
+      <button id="explorerZoomOut" type="button" aria-label="Zoom out">−</button>
+      <button id="explorerZoomReset" type="button" aria-label="Reset zoom" dir="ltr">100%</button>
+      <button id="explorerFullscreen" type="button" aria-pressed="false">Fullscreen</button>
+      <a id="explorerImageDownload" class="button" download>Download image</a>
+    </div>
+  </div>
+  </div>
+</dialog>
+<details class="panel diagnostics" id="diagnostics">
+<summary>Technical diagnostics</summary>
+<div class="body stack">
+<div class="metrics diagnostic-metrics">
+<div class="metric"><label>Processing throughput</label><div class="number"><span id="speedValue">—</span> <span class="unit">fps</span></div><small id="sourceFps">Source: — fps</small></div>
+<div class="metric"><label>Mean frame latency</label><div class="number"><span id="latencyValue">—</span> <span class="unit">ms</span></div><small id="latestLatency">Latest: — ms</small></div>
+<div class="metric"><label>Preview display rate</label><div class="number"><span id="displayValue">—</span> <span class="unit">fps</span></div><small>Browser image updates</small></div><div class="metric"><label>Encoder submission rate</label><div class="number"><span id="encodeValue">—</span> <span class="unit">fps</span></div><small id="encoderDetail">Video export disabled</small></div><div class="metric"><label>Processing time / total wall time</label><div class="number"><span id="elapsedValue">—</span> <span class="unit">s</span></div><small id="wallValue">Total: — s</small><small id="deviceValue">Device: —</small></div>
 </div>
-<div class="column controls">
-<section class="panel"><div class="panel-heading"><h2>Input source</h2></div><div class="body stack">
-<label class="field">Source<select id="sourceKind"><option value="file">Video file</option><option value="camera">Local camera</option><option value="stream">RTSP, HTTP, or HTTPS stream</option></select></label>
-<label class="field" id="cameraField" hidden>Camera index<input id="cameraIndex" type="number" dir="ltr" min="0" max="2147483647" step="1" value="0"></label>
-<label class="field" id="streamField" hidden>Stream URL<input id="streamUrl" type="password" dir="ltr" spellcheck="false" autocomplete="off" maxlength="2048"></label>
-<small id="connectionNote" aria-live="polite" hidden></small>
-</div></section>
-<section class="panel"><div class="panel-heading"><h2>Analysis controls</h2><button id="replaceButton">Choose video</button></div><div class="body stack"><label class="field">Processing preset<select id="preset"><option value="performance">Performance Mode</option><option value="visual">Visual Analysis Mode</option><option value="full_export">Full Export Mode</option><option value="custom">Custom settings</option></select></label><small class="preset-note" id="presetNote">Metadata only with optional lightweight preview. Prioritizes throughput.</small><label class="field">Compute device<select id="device"><option value="auto">Auto (GPU if available)</option><option value="cpu">CPU</option><option value="cuda">CUDA GPU</option></select></label><label class="field">Detector precision<select id="detectorPrecision"><option value="fp32">FP32</option><option value="fp16">FP16 · CUDA (experimental)</option></select></label><small>FP32 preserves reference outputs. FP16 can change selected crops and masks.</small><label class="field">Output width<select id="outputWidth"><option value="1280">1280 px</option><option value="640">640 px</option><option value="1920">1920 px</option><option value="0">Original resolution</option></select></label><small>Limits exported video size independently of preview resolution.</small><label class="field">Frame limit<input id="maxFrames" type="number" dir="ltr" min="1" max="20000" value="300" required></label><details><summary>Preview, export and image retention</summary><div class="stack"><label class="field">Preview longest side (px)<input id="previewMaxSide" type="number" dir="ltr" min="160" max="1920" value="960" required></label><label class="field">Preview update rate (FPS)<input id="previewFps" type="number" dir="ltr" min="0" max="30" step="0.5" value="2" required></label><small>Preview rates above 2 FPS increase image encoding and polling. Zero disables live preview.</small><label class="check"><input type="checkbox" id="draw_boxes">Draw track boxes and ID labels</label><label class="check"><input type="checkbox" id="draw_masks">Draw current-frame masks</label><label class="field">Mask opacity (0–1)<input id="maskOpacity" type="number" dir="ltr" value="0.55" min="0" max="1" step="0.05" required></label><label class="check"><input type="checkbox" id="export_video">Save annotated video</label><label class="field">Video format<select id="videoFormat"><option value="mp4">MP4 · H.264</option><option value="webm">WebM · VP8</option><option value="avi">AVI · MJPEG</option></select></label><label class="field">Encoder<select id="videoEncoder"><option value="auto">Auto (runtime probe)</option><option value="software">Software</option><option value="nvenc">NVIDIA NVENC (MP4)</option><option value="opencv">OpenCV</option></select></label><small id="encoderNote">Auto probes compatible backends. Video export adds encoding and final verification time.</small><label class="check"><input type="checkbox" id="save_crops">Save source crops</label><label class="check"><input type="checkbox" id="save_overlays">Save segmentation overlays</label><label class="check"><input type="checkbox" id="save_masks">Save garment masks</label><label class="check"><input type="checkbox" id="save_preview">Keep final preview</label><label class="check"><input type="checkbox" id="retain_uploads">Retain uploaded video</label><small>Structured JSON and CSV reports are always available. Retain private images only when needed.</small></div></details><div class="buttons"><button class="primary" id="runButton" disabled>Run analysis</button><button class="danger" id="stopButton" hidden>Cancel analysis</button></div><small id="settingsNote">Anonymous IDs are scoped to one video session.</small></div></section>
-<section class="panel"><div class="panel-heading"><h2>Host resources</h2><small id="sampleCount">Waiting</small></div><div class="body resource"><div><small>System CPU</small><strong id="cpuValue">—</strong></div><div><small>Process CPU (one core)</small><strong id="processCpu">—</strong></div><div><small>Process RAM</small><strong id="ramValue">—</strong></div><div><small>System RAM used</small><strong id="systemRam">—</strong></div><div class="resource-gpu"><small>Physical GPU telemetry</small><div class="stack" id="gpuList"><span class="muted">Unavailable</span></div></div></div></section>
-<section class="panel"><div class="panel-heading"><h2>Model readiness</h2></div><div class="body models" id="modelList"><span class="muted">Checking local model files…</span></div><div class="body" id="setupHelp" hidden><small>Follow docs/dashboard.md to set up local checkpoints, then restart the service.</small></div><div class="body"><details><summary>Quick guide</summary><div class="stack"><small>Choose a clip with clearly visible people. Select Auto to use CUDA when available. Start with a short frame limit and inspect the Analysis view.</small><small>Clothing cards require repeated valid tracked observations. Reflections and track loss may create additional anonymous IDs.</small><small>Review the retained outputs in Session exports. See docs/dashboard.md for model setup and troubleshooting.</small></div></details></div></section>
-<section class="panel"><div class="panel-heading"><h2>Session exports</h2></div><div class="body stack"><p class="muted" id="exportNote">Exports become available after processing.</p><div class="exports" id="exportLinks"></div></div></section>
-</div></div>
-<footer>Local inference · Anonymous video-session identities · Accuracy requires labeled footage</footer>
+<section class="panel"><div class="panel-heading"><h2>Pipeline monitoring</h2><span class="muted" id="pipelineMode">Waiting for analysis</span></div><div class="body stack"><div class="pipeline"><div class="stage"><strong>Decode &amp; detect</strong><span class="mono" id="detectionTime">— ms / call</span><small id="detectionCalls">—</small></div><div class="stage"><strong>Track &amp; confirm</strong><span class="mono" id="trackingTime">— ms / call</span><small id="trackingCalls">—</small></div><div class="stage"><strong>Fashion &amp; output</strong><span class="mono" id="fashionTime">— ms / person</span><small id="renderTime">Render: —</small></div></div><div class="queues"><div class="queue"><div class="row"><span>Detection → tracking</span><span id="queueDetection" class="mono">—</span></div><div class="track"><div class="fill" id="queueDetectionBar"></div></div><small id="queueDetectionPeak">Peak: —</small></div><div class="queue"><div class="row"><span>Tracking → output</span><span id="queueTracking" class="mono">—</span></div><div class="track"><div class="fill" id="queueTrackingBar"></div></div><small id="queueTrackingPeak">Peak: —</small></div></div><small>Mean host-observed stage time. Frame latency includes queue waits. Live GPU timing uses normal execution without per-call synchronization.</small></div></section>
+<div class="diagnostic-panels"><section class="panel"><div class="panel-heading"><h2>Model readiness</h2></div><div class="body models" id="modelList"><span class="muted">Checking local model files…</span></div><div class="body" id="setupHelp" hidden><small>Follow docs/dashboard.md to set up local checkpoints, then restart the service.</small></div></section><section class="panel"><div class="panel-heading"><h2>Host resources</h2><small id="sampleCount">Waiting</small></div><div class="body resource"><div><small>System CPU</small><strong id="cpuValue">—</strong></div><div><small>Process CPU (one core)</small><strong id="processCpu">—</strong></div><div><small>Process RAM</small><strong id="ramValue">—</strong></div><div><small>System RAM used</small><strong id="systemRam">—</strong></div><div class="resource-gpu"><small>Physical GPU telemetry</small><div class="stack" id="gpuList"><span class="muted">Unavailable</span></div></div></div></section>
+</div></div></details>
+<footer>Local processing · Anonymous IDs per session</footer>
 </main>
 <script src="/dashboard_fa.js"></script>
 <script src="/person_explorer.js"></script>
@@ -202,7 +144,7 @@ const settingIds = {device:'device',detector_precision:'detectorPrecision',outpu
   preview_max_side:'previewMaxSide',preview_fps:'previewFps',video_format:'videoFormat',
   video_encoder:'videoEncoder',mask_opacity:'maskOpacity'};
 const switches = [...retention,'draw_boxes','draw_masks'];
-const controls = ['sourceKind','cameraIndex','streamUrl','preset',...Object.values(settingIds),'fileInput','chooseButton','replaceButton',...switches];
+const controls = ['sourceKind','cameraIndex','streamUrl','preset',...Object.values(settingIds),'fileInput','chooseButton',...switches];
 const presetNotes = {
   performance:'Metadata only, preview off by default. Enable a low-rate preview in the settings below.',
   visual:'Live annotated preview, selected crops and segmentation overlays. Video encoding is disabled.',
@@ -229,9 +171,30 @@ function matchPreset(options) {
 }
 let file = null, sourceBlob = null, previewBlob = null, upload = null, job = null, latest = null;
 let busy = false, ready = false, view = 'source', timer = null, galleryCount = 0, previewVersion = -1;
+let loadingSession = true;
 let uploadRequest = null, previewPending = false, cancelPending = false;
 let aggregateKey = '', exportKey = '', gpuKey = '', maxUpload = 512, reconnecting = false;
 const message = text => { put('alert', text); show('alert', !!text); };
+function sessionNotice(text = '', retry = false) {
+  put('sessionNotice', text);
+  show('sessionNotice', !!text);
+  show('sessionRetry', retry);
+}
+const setState = (text, style = '') => {
+  put('stateBadge', text);
+  $('stateBadge').className = ('badge ' + style).trim();
+};
+function readPreference(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function savePreference(key, value) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // The dashboard still runs when browser storage is blocked.
+  }
+}
 const artifact = name => '/artifacts/' + job + '/' + name.split('/').map(encodeURIComponent).join('/');
 const liveSelected = () => $('sourceKind').value !== 'file';
 const inlineVideo = name => /\.(webm|mp4)$/.test(name || '');
@@ -243,15 +206,18 @@ function progress(value, text) {
 }
 function setBusy(value) {
   busy = value;
-  controls.forEach(id => $(id).disabled = value); updatePresetNote();
+  controls.forEach(id => $(id).disabled = value || loadingSession); updatePresetNote();
   $('retain_uploads').disabled = value || liveSelected() || !!latest?.source_kind;
-  $('runButton').disabled = value || (!liveSelected() && !file) || !ready;
+  $('runButton').disabled = value || loadingSession || (!liveSelected() && !file) || !ready;
   put('runButton', liveSelected() ? 'Start live analysis' : 'Run analysis');
+  show('runButton', !value);
   show('stopButton', value);
   $('stopButton').disabled = cancelPending || !!latest?.cancel_requested;
   put('stopButton', liveSelected() || latest?.source_kind ? 'Stop live analysis' : job ? 'Cancel analysis' : 'Cancel upload');
   $('sourceTab').disabled = !sourceBlob || liveSelected() || !!latest?.source_kind;
   $('analysisTab').disabled = !job && !busy;
+  show('videoTabs', !!sourceBlob || !!job || busy);
+  show('mediaFoot', !!file || !!job || busy || liveSelected());
 }
 function releasePreview() {
   if (previewBlob) URL.revokeObjectURL(previewBlob);
@@ -267,6 +233,7 @@ function selectView(next) {
   const output = next === 'analysis' && inlineVideo(latest?.video);
   const live = next === 'analysis' && !output && !!previewBlob;
   show('sourceVideo', original); show('resultVideo', output); show('liveImage', live);
+  show('previewFrame', !original);
   show('trackLegend', next === 'analysis' && !!job && (latest?.options?.draw_boxes || latest?.options?.draw_masks));
   show('confirmedLegend',!!latest?.options?.draw_boxes); show('pendingLegend',!!latest?.options?.draw_boxes); show('maskLegend',!!latest?.options?.draw_masks); show('idLegend',!!latest?.options?.draw_boxes);
   show('dropContent', !liveSelected() && !file && !job && !busy);
@@ -317,7 +284,9 @@ function resetSession() {
   personExplorer.update(null);
   firstPreviewDisplay = lastPreviewDisplay = null; displayedPreviews = 0; lastDisplayVersion = -1; show('completedDownload',false);
   aggregateKey = ''; exportKey = ''; gpuKey = '';
-  localStorage.removeItem('didban-job');
+  savePreference('didban-job', null);
+  sessionNotice();
+  show('sessionResults', false);
   releasePreview();
   $('resultVideo').removeAttribute('src'); $('resultVideo').load();
   $('resultsGrid').replaceChildren(); $('exportLinks').replaceChildren();
@@ -339,8 +308,10 @@ function choose(selected) {
   show('cameraField', false); show('streamField', false); show('connectionNote', false);
   if (sourceBlob) URL.revokeObjectURL(sourceBlob);
   sourceBlob = URL.createObjectURL(file); $('sourceVideo').src = sourceBlob;
+  put('chooseButton', 'Replace video');
+  show('fileControls', true);
   put('fileName', isolate(file.name + ' · ' + num(file.size / 1048576) + ' MB'));
-  put('stateBadge','Video ready'); $('stateBadge').className = 'badge';
+  setState('Video ready', 'ready');
   message(''); setBusy(false); selectView('source');
 }
 async function api(path, body) {
@@ -348,12 +319,12 @@ async function api(path, body) {
     method:'POST', headers:{'Content-Type':'application/json','X-Requested-With':'DiDban'},
     body:JSON.stringify(body)
   });
-  const data = await response.json();
   if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
     const error = Error(errorText(data.error) || t('Request failed'));
     error.status = response.status; throw error;
   }
-  return data;
+  return response.json();
 }
 function sendVideo() {
   return new Promise((resolve,reject) => {
@@ -537,8 +508,8 @@ function render(state) {
   if (!file && state.options) { applySettings(state.options); $('preset').value=matchPreset(state.options); }
   renderMetrics(state); drawGallery(state); renderAnalytics(state.aggregates);
   renderResources(state.resources || {}); renderExports(state);
-  put('stateBadge',state.cancel_requested && state.state==='running' ? 'Cancelling' : state.state);
-  $('stateBadge').className='badge ' + state.state;
+  setState(state.cancel_requested && state.state === 'running' ? 'Cancelling' : state.state, state.state);
+  show('sessionResults', true);
   put('phaseText',state.phase);
   show('connectionNote', !!state.source_kind || liveSelected());
   if (state.source_kind) put('connectionNote', t('{0} · {1} reconnect attempts', t(state.source_state ?? 'connecting'), count(state.source_reconnects ?? 0)) +
@@ -565,23 +536,28 @@ function render(state) {
     if (!galleryCount) put('resultsEmpty','No identities reached confirmation in this session.');
   }
 }
+function readJob(key) {
+  const wantsPreview = !document.hidden && view === 'analysis' && Number($('previewFps').value) > 0;
+  return api('/api/jobs/' + key + '?gallery_from=' + galleryCount + '&preview=' + Number(wantsPreview));
+}
+function updateJob(state) {
+  render(state);
+  if (state.state === 'running') timer = setTimeout(poll, document.hidden ? 2500 : 500);
+}
 async function poll() {
   clearTimeout(timer);
   const key = job; if (!key) return;
   try {
-    const wantsPreview = !document.hidden && view === 'analysis' && Number($('previewFps').value) > 0;
-    const state = await api('/api/jobs/' + key + '?gallery_from=' + galleryCount + '&preview=' + Number(wantsPreview));
+    const state = await readJob(key);
     if (job !== key) return;
     if (reconnecting) { reconnecting = false; message(''); }
-    render(state);
-    if (state.state === 'running') {
-      timer=setTimeout(poll,document.hidden ? 2500 : 500);
-    }
+    updateJob(state);
   } catch (error) {
     if (job !== key) return;
     if (error.status === 404) {
       resetSession(); setBusy(false); selectView('source');
-      message('The previous session is unavailable. Select another video.');
+      setState('Ready');
+      sessionNotice('The selected session no longer exists.');
     } else {
       reconnecting = true;
       message(t('Connection interrupted. Retrying…'));
@@ -589,9 +565,10 @@ async function poll() {
     }
   }
 }
-$('chooseButton').onclick = $('replaceButton').onclick = () => $('fileInput').click();
+$('chooseButton').onclick = () => $('fileInput').click();
 $('sourceKind').onchange = () => {
   resetSession(); message('');
+  show('fileControls', !liveSelected());
   show('cameraField', $('sourceKind').value === 'camera');
   show('streamField', $('sourceKind').value === 'stream');
   show('connectionNote', liveSelected());
@@ -605,7 +582,7 @@ $('sourceKind').onchange = () => {
     $('streamUrl').value = '';
     put('fileName',file ? isolate(file.name) : 'Local video input');
   }
-  put('stateBadge','Ready'); setBusy(false); selectView(liveSelected() ? 'analysis' : 'source');
+  setState('Ready'); setBusy(false); selectView(liveSelected() ? 'analysis' : 'source');
 };
 $('fileInput').onchange = e => { choose(e.target.files[0]); e.target.value=''; };
 $('sourceTab').onclick = () => selectView('source'); $('analysisTab').onclick = () => selectView('analysis');
@@ -616,7 +593,7 @@ zone.ondragover=e=>{e.preventDefault(); if(!busy)zone.classList.add('drag');};
 zone.ondragleave=()=>zone.classList.remove('drag');
 zone.ondrop=e=>{e.preventDefault();zone.classList.remove('drag');choose(e.dataTransfer.files[0]);};
 $('runButton').onclick = async () => {
-  if ((!file && !liveSelected()) || busy || !ready) return;
+  if ((!file && !liveSelected()) || busy || loadingSession || !ready) return;
   let source = null;
   if ($('sourceKind').value === 'camera') {
     const index = Number($('cameraIndex').value);
@@ -643,7 +620,7 @@ $('runButton').onclick = async () => {
   if (!Number.isInteger(limit) || limit < 1 || limit > 20000) { message('Set a frame limit between 1 and 20,000.'); return; }
   resetSession(); message(''); show('progressPanel',true); setBusy(true); selectView('analysis');
   put('phaseText',source ? 'Starting live input' : 'Preparing upload');
-  progress(source ? null : 0,source ? '0 frames' : '0%'); put('stateBadge',source ? 'Connecting' : 'Uploading');
+  progress(source ? null : 0,source ? '0 frames' : '0%'); setState(source ? 'Connecting' : 'Uploading', 'loading');
   try {
     if (!source) upload = upload || await sendVideo();
     $('stopButton').disabled=true; put('phaseText','Starting analysis'); progress(source ? null : 0,'0 frames');
@@ -653,9 +630,9 @@ $('runButton').onclick = async () => {
     switches.forEach(name=>settings[name]=$(name).checked);
     job=(await api('/api/jobs',settings)).id;
     if (source?.type === 'stream') $('streamUrl').value = '';
-    localStorage.setItem('didban-job',job); setBusy(true); poll();
+    savePreference('didban-job', job); setBusy(true); poll();
   } catch (error) {
-    message(error.message); put('stateBadge','Ready'); put('phaseText','Analysis not started'); setBusy(false); selectView('source');
+    message(error.message); setState('Ready'); put('phaseText','Analysis not started'); setBusy(false); selectView('source');
   }
 };
 $('stopButton').onclick = async () => {
@@ -669,9 +646,11 @@ $('stopButton').onclick = async () => {
 };
 document.addEventListener('visibilitychange',() => { if (!document.hidden) refreshPreview(); });
 const personExplorer = globalThis.startPersonExplorer?.(api, key => {
-  if (job) return;
-  job = key; setBusy(true); show('progressPanel',true); selectView('analysis'); poll();
-}) ?? {update() {}};
+  if (job || busy || loadingSession) return;
+  sessionNotice();
+  watchJob(key);
+  poll();
+}) ?? {update() {}, openSaved() {}};
 if (!globalThis.startPersonExplorer) put('explorerSessionsStatus','Person Explorer could not load. Reload the dashboard to retry.');
 function applySettings(options) {
   Object.entries(settingIds).forEach(([name,id])=>{if (options[name] !== undefined && options[name] !== null) $(id).value=options[name];});
@@ -689,7 +668,70 @@ $('liveImage').addEventListener('load',()=>{
   lastPreviewDisplay=now; displayedPreviews++;
   put('displayValue',num(displayedPreviews > 1 && lastPreviewDisplay > firstPreviewDisplay ? (displayedPreviews-1)*1000/(lastPreviewDisplay-firstPreviewDisplay) : null));
 });
+$('historyLink').onclick = () => { $('personExplorer').open = true; };
+$('readyBadge').onclick = () => { $('diagnostics').open = true; };
+$('sessionRetry').onclick = restoreSession;
+function watchJob(key) {
+  job = key;
+  savePreference('didban-job', key);
+  setState('Loading session…', 'loading');
+  show('progressPanel', true);
+  put('fileName', t('Session {0}', isolate(key.slice(0, 8))));
+  selectView('analysis');
+}
+async function restoreSession() {
+  const previous = readPreference('didban-job');
+  const returning = readPreference('didban-visited') === '1';
+  let attached = false;
+  loadingSession = true;
+  setBusy(false);
+  setState('Loading session…', 'loading');
+  sessionNotice();
+  try {
+    const page = await api('/api/explorer/sessions?refresh=1');
+    savePreference('didban-visited', '1');
+    const active = page.sessions.find(entry => entry.state === 'running');
+    const candidate = active?.id || (/^[a-f0-9]{32}$/.test(previous || '') ? previous : null);
+    if (candidate) {
+      let state;
+      try {
+        state = await readJob(candidate);
+      } catch (error) {
+        if (error.status !== 404) throw error;
+      }
+      if (state) {
+        watchJob(candidate);
+        attached = true;
+        updateJob(state);
+        return;
+      }
+      if (candidate === previous) {
+        try {
+          await api('/api/explorer/sessions/' + candidate + '/persons');
+          setState('Saved session', 'completed');
+          sessionNotice('Saved results are open in Session history.');
+          personExplorer.openSaved(candidate);
+          return;
+        } catch (error) {
+          if (error.status !== 404) throw error;
+          savePreference('didban-job', null);
+          sessionNotice('The selected session no longer exists.');
+        }
+      }
+    } else if (returning && page.total === 0) {
+      sessionNotice('No saved or active sessions.');
+    }
+    setState('Ready');
+  } catch {
+    setState('Session loading failed', 'failed');
+    sessionNotice('Could not load the session. Try again.', true);
+  } finally {
+    loadingSession = false;
+    setBusy(attached && latest?.state === 'running');
+  }
+}
 (async () => {
+  setBusy(false);
   try {
     const health=await api('/api/health');
     ready=health.checks.every(check=>check.ready); maxUpload=health.max_upload_mb;
@@ -704,12 +746,14 @@ $('liveImage').addEventListener('load',()=>{
       row.append(name,element('span',check.enabled===false?'OFF':check.ready?'READY':'MISSING','model-status'+(check.ready?'':' missing')));
       $('modelList').append(row);
     }
-    show('setupHelp',!ready); setBusy(false);
-    const previous=localStorage.getItem('didban-job');
-    if (/^[a-f0-9]{32}$/.test(previous || '')) {
-      job=previous; view='analysis'; setBusy(true); show('progressPanel',true); put('fileName','Restored session'); poll();
-    }
-  } catch (error) { message('Cannot connect to the local service.'); }
+    show('setupHelp', !ready);
+    await restoreSession();
+  } catch {
+    loadingSession = false;
+    setBusy(false);
+    put('readyBadge', 'Service unavailable');
+    message('Cannot connect to the local service.');
+  }
 })();
 </script>
 </body>

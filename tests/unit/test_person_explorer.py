@@ -68,6 +68,41 @@ def test_saved_sessions_search_and_details(explorer):
     assert legacy["source"] == {"frame_id": 0} and legacy["session_id"] is None
 
 
+def test_optional_cards_project_recorded_fields_and_selected_frame(explorer):
+    server, headers, root = explorer
+    write_json(
+        root / MODERN / "report.json",
+        {
+            "state": "completed",
+            "source_kind": "stream",
+            "analyzed": 1,
+            "elapsed_seconds": 3.25,
+            "source_url": "private source URL",
+        },
+    )
+    page = _get(server, headers, ROOT + "?cards=1")
+    modern = next(row for row in page["sessions"] if row["id"] == MODERN)
+    assert modern == {
+        "id": MODERN,
+        "state": "saved",
+        "status": "completed",
+        "source_kind": "stream",
+        "analyzed": 1,
+        "elapsed": 3.25,
+        "saved_at": modern["saved_at"],
+    }
+    assert "source_kind" not in next(row for row in page["sessions"] if row["id"] == LEGACY)
+    assert "status" not in _get(server, headers, ROOT)["sessions"][0]
+    page = _get(server, headers, f"{ROOT}/{MODERN}/persons?cards=1")
+    analyzed, observed = page["cards"]
+    assert analyzed["person_id"] == 7 and analyzed["analysis"] == "analyzed"
+    assert analyzed["thumbnail"]["path"] == f"{OBSERVATION}/person.jpg"
+    assert analyzed["source"] == {"frame_id": 4, "timestamp": 0.16}
+    assert observed["person_id"] == 8 and observed["analysis"] == "observed"
+    assert observed["thumbnail"] is None
+    assert "cards" not in _get(server, headers, f"{ROOT}/{MODERN}/persons")
+
+
 def test_person_files_thumbnails_and_zip_are_scoped(explorer):
     server, headers, root = explorer
     extra = root / MODERN / OBSERVATION / "parts/not-declared.png"
@@ -80,6 +115,13 @@ def test_person_files_thumbnails_and_zip_are_scoped(explorer):
     code, fields, body = request(server, "GET", thumb, headers=headers)
     assert code == 200 and fields["Content-Type"] == "image/png"
     assert max(cv2.imdecode(np.frombuffer(body, np.uint8), cv2.IMREAD_UNCHANGED).shape[:2]) == 320
+    parsing = _file(MODERN, 7, f"{OBSERVATION}/parsing.png", thumbnail=1)
+    code, _, body = request(server, "GET", parsing, headers=headers)
+    assert code == 200
+    assert set(np.unique(cv2.imdecode(np.frombuffer(body, np.uint8), cv2.IMREAD_UNCHANGED))) == {
+        0,
+        1,
+    }
     for key, pid, path in (
         (MODERN, 8, f"{OBSERVATION}/person.jpg"),
         (LEGACY, 2, f"{OBSERVATION}/person.jpg"),
@@ -141,6 +183,8 @@ def test_session_and_person_paging_and_active_deltas_do_not_rescan(explorer, mon
     assert _get(server, headers, f"{ROOT}/{key}/persons?offset=25")["persons"] == list(
         range(25, 30)
     )
+    cards = _get(server, headers, f"{ROOT}/{key}/persons?offset=25&cards=1")["cards"]
+    assert [card["person_id"] for card in cards] == list(range(25, 30))
     running = "c" * 32
     manager = server.manager
     with manager.lock:

@@ -22,7 +22,7 @@ from zipfile import ZipFile
 
 from src.detection.live_video_reader import LiveSource
 from src.pipeline.configuration import LIVE_RETENTION_OFF
-from src.pipeline.person_explorer import InvalidManifest, PersonExplorer, open_file
+from src.pipeline.person_explorer import InvalidManifest, PersonExplorer, open_file, session_summary
 from src.pipeline.preview import PreviewFrame, PreviewStore
 from src.pipeline.profiling import RunProfiler
 from src.pipeline.resources import ResourceSampler
@@ -312,6 +312,15 @@ class JobManager:
             job = self.jobs.get(key, {})
             return job.get("state"), job.get("gallery", job.get("results", []))
 
+    def explorer_summary(self, key: str) -> dict:
+        """Read metadata for a dashboard card without copying gallery records."""
+        with self.lock:
+            job = self.jobs.get(key)
+            if job is not None:
+                summary = session_summary(job)
+                return {"source_kind": "file", **summary}
+        return self.explorer.saved_summary(key)
+
     def _discard_upload(self, path: Path) -> bool:
         """Remove only server-generated upload files and revoke their registration."""
         if path.parent.resolve() != (self.root / "uploads").resolve() or not re.fullmatch(
@@ -488,6 +497,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         try:
             static_assets = {
+                "/dashboard.css": (STATIC.with_suffix(".css"), "text/css; charset=utf-8"),
+                "/bina_sanat_veera_logo.jpg": (
+                    STATIC.with_name("bina_sanat_veera_logo.jpg"),
+                    "image/jpeg",
+                ),
                 "/dashboard_fa.js": (LOCALE_SCRIPT, "text/javascript; charset=utf-8"),
                 "/person_explorer.js": (EXPLORER_SCRIPT, "text/javascript; charset=utf-8"),
                 "/fonts/vazirmatn.woff2": (PERSIAN_FONT, "font/woff2"),
@@ -585,6 +599,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         query = parse_qs(urlparse(self.path).query, keep_blank_values=True)
         manager = self.server.manager
         explorer = manager.explorer
+        cards = query.get("cards") == ["1"]
         try:
             offset = query.get("offset", ["0"])
             term = query.get("q", [""])
@@ -600,18 +615,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._json({"error": "Invalid explorer filter or page."}, 400)
                 return
             if key is None:
-                self._json(
-                    explorer.sessions(
-                        manager.explorer_jobs(),
-                        int(offset[0]),
-                        refresh=query.get("refresh") == ["1"],
-                    )
+                page = explorer.sessions(
+                    manager.explorer_jobs(),
+                    int(offset[0]),
+                    refresh=query.get("refresh") == ["1"],
                 )
+                if cards:
+                    for entry in page["sessions"]:
+                        entry.update(manager.explorer_summary(entry["id"]))
+                self._json(page)
                 return
             state, rows = manager.explorer_gallery(key)
             session = explorer.session(key, state, rows)
             if pid is None:
-                self._json(explorer.people(session, term[0], category[0], int(offset[0])))
+                page = explorer.people(session, term[0], category[0], int(offset[0]))
+                if cards:
+                    page["cards"] = explorer.cards(key, session, page["persons"])
+                self._json(page)
                 return
             detail = explorer.person(key, session, int(pid))
             files = detail["files"]
@@ -627,7 +647,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             relative = query.get("path", [])
             if len(relative) != 1 or relative[0] not in {item["path"] for item in files}:
                 raise FileNotFoundError
-            self._person_file(directory, relative[0], query.get("thumbnail") == ["1"])
+            indexed = next(item["kind"] for item in files if item["path"] == relative[0])
+            self._person_file(
+                directory,
+                relative[0],
+                query.get("thumbnail") == ["1"],
+                indexed=indexed in ("parsing", "mask"),
+            )
         except InvalidManifest as error:
             self._json({"error": str(error)}, 422)
         except ConnectionError:
@@ -635,7 +661,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except OSError:
             self._json({"error": "The requested session artifact is unavailable."}, 404)
 
-    def _person_file(self, directory: Path, relative: str, thumbnail: bool) -> None:
+    def _person_file(
+        self, directory: Path, relative: str, thumbnail: bool, *, indexed: bool = False
+    ) -> None:
         with open_file(directory, relative) as stream:
             content_type = mimetypes.guess_type(relative)[0] or "application/octet-stream"
             length = os.fstat(stream.fileno()).st_size
@@ -659,7 +687,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     image = cv2.resize(
                         image,
                         (max(1, round(width * scale)), max(1, round(height * scale))),
-                        interpolation=cv2.INTER_AREA,
+                        interpolation=cv2.INTER_NEAREST if indexed else cv2.INTER_AREA,
                     )
                 ok, data = cv2.imencode(".png", image)
                 if not ok:

@@ -23,6 +23,7 @@ ARTIFACT_NAMES = {
     "parsing": "parsing.png",
     "metadata": "person.json",
 }
+SESSION_STATES = {"running", "completed", "cancelled", "failed"}
 
 
 class InvalidManifest(ValueError):
@@ -198,6 +199,41 @@ def _observation_files(person_id: int, frame: object, record: dict, refs: dict) 
     return files
 
 
+def session_summary(document: dict) -> dict:
+    """Project recorded session metadata without exposing source locations."""
+    summary = {}
+    source = document.get("source_kind")
+    analyzed = document.get("analyzed", _object(document.get("aggregates")).get("analyzed_people"))
+    elapsed = document.get("elapsed", document.get("elapsed_seconds"))
+    state = document.get("state")
+    if isinstance(state, str) and state in SESSION_STATES:
+        summary["status"] = state
+    if source in ("camera", "stream", "file"):
+        summary["source_kind"] = source
+    elif source is None and ("upload_retained" in document or "source_reported_frames" in document):
+        summary["source_kind"] = "file"
+    if _id(analyzed):
+        summary["analyzed"] = analyzed
+    if type(elapsed) in (int, float) and 0 <= elapsed < math.inf:
+        summary["elapsed"] = elapsed
+    return summary
+
+
+@lru_cache(maxsize=128)
+def _saved_summary(directory: Path, revision: tuple[tuple[str, int, int], ...]) -> dict:
+    # Only retain the projection in memory. The report can contain a large gallery.
+    summary = {}
+    for name, _, _ in revision:
+        try:
+            with open_file(directory, name) as stream:
+                summary = session_summary(_object(json.load(stream))) | summary
+        except (OSError, ValueError, RuntimeError):
+            continue
+        if {"status", "source_kind", "analyzed", "elapsed"} <= summary.keys():
+            break
+    return summary
+
+
 class PersonExplorer:
     """Cache saved session discovery and index the dashboard's committed gallery."""
 
@@ -259,6 +295,14 @@ class PersonExplorer:
         ]
         return {"sessions": rows[offset : offset + PAGE_SIZE], "total": len(rows)}
 
+    def saved_summary(self, key: str) -> dict:
+        """Read summary fields from existing manifests, cached by file revision."""
+        try:
+            directory = self.directory(key)
+        except OSError:
+            return {}
+        return _saved_summary(directory, tuple(reversed(list(_candidates(directory)))))
+
     def session(self, key: str, state: str | None, rows: list) -> _Session:
         """Use published gallery records during processing and the manifest after it ends."""
         if state != "running":
@@ -290,6 +334,41 @@ class PersonExplorer:
             "total": len(matches),
             "categories": session.categories,
         }
+
+    def cards(self, key: str, session: _Session, person_ids: list[int]) -> list[dict]:
+        """Return selected-frame thumbnail references for one page of anonymous people."""
+        cards = []
+        for person_id in person_ids:
+            person = session.people[person_id]
+            record = _record(person)
+            source = _object(person.get("confirmation")) or record
+            frame = source.get("frame_id")
+            refs = _object(person.get("artifacts")) or _object(record.get("artifacts"))
+            thumbnail = next(
+                (
+                    file
+                    for file in _observation_files(person_id, frame, record, refs)
+                    if file["kind"] in ("source", "overlay") and self.available(key, file["path"])
+                ),
+                None,
+            )
+            cards.append(
+                {
+                    "person_id": person_id,
+                    "thumbnail": thumbnail,
+                    "source": _fields(source, ("frame_id", "timestamp")),
+                    "analysis": (
+                        "analyzed"
+                        if record.get("attributes")
+                        or record.get("categories")
+                        or record.get("labels")
+                        else "confirmed"
+                        if _id(frame)
+                        else "observed"
+                    ),
+                }
+            )
+        return cards
 
     def person(self, key: str, session: _Session, person_id: int) -> dict:
         """Return source provenance, known attributes, and declared observation files."""
