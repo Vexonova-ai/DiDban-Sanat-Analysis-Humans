@@ -30,6 +30,7 @@ class PersonDetector(IPersonDetector):
         self._owns_model = model is None
         self._weights = weights
         self.half = False
+        self._predictor_options: dict[str, Any] = {}
         self._half_options: dict[str, int | bool] = {}
         self.cropper = PersonCropper()
         if model is None:
@@ -51,8 +52,19 @@ class PersonDetector(IPersonDetector):
         """Prepare the predictor on an artificial BGR frame at the source geometry."""
         import numpy as np
 
+        if (
+            self._owns_model
+            and self.device == "cuda"
+            and not self.half
+            and Path(self._weights).name == "yolov8n.pt"
+        ):
+            from .replay_predictor import ReplayPredictor
+
+            self._predictor_options["predictor"] = ReplayPredictor
         width, height = size
         self.detect(FrameData(0, 0.0, np.zeros((height, width, 3), dtype=np.uint8)))
+        if self._predictor_options:
+            self.model.predictor.first_packet = True
 
     def runtime_info(self) -> dict:
         """Return the actual local network parameter device and dtype."""
@@ -66,6 +78,11 @@ class PersonDetector(IPersonDetector):
         parameters = getattr(network, "parameters", None)
         parameter = next(parameters(), None) if callable(parameters) else None
         return {
+            **(
+                {"cuda_graph": getattr(self.model.predictor, "replay", None) is not None}
+                if self._predictor_options
+                else {}
+            ),
             "device": str(parameter.device) if parameter is not None else None,
             "dtype": str(parameter.dtype) if parameter is not None else None,
             "checkpoint_device": str(checkpoint.device) if checkpoint is not None else None,
@@ -76,6 +93,10 @@ class PersonDetector(IPersonDetector):
         if self._owns_model:
             predictor = self.model.predictor
             if predictor is not None:
+                if self._predictor_options:
+                    predictor.first_packet = True
+                    if predictor.replay is not None:
+                        predictor.replay.clear()
                 # The next predict() initializes its own source, batch and results.
                 for name in ("dataset", "batch", "results", "plotted_img"):
                     if hasattr(predictor, name):
@@ -101,6 +122,7 @@ class PersonDetector(IPersonDetector):
     def _predict(self, frame: FrameData) -> Any:
         """Apply precision only to the owned detector backend."""
         return self.model.predict(
+            **self._predictor_options,
             **(self._half_options if self.half else {}),
             # The native predictor reads the frame. Isolate injected adapters.
             source=frame.image if self._owns_model else frame.image.copy(),

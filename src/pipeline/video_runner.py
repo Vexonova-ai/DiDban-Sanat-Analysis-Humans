@@ -489,6 +489,8 @@ class VideoRunner:
                         raise PipelineError("Video frames must be contiguous and ordered")
                     if profiler is not None:
                         profiler.decoded(frame.frame_id, decode_started)
+                        if live is not None and live.last_capture_ns is not None:
+                            profiler.captured(frame.frame_id, live.last_capture_ns)
                     decoded_frames += 1
                     if cancel.is_set():
                         break
@@ -724,9 +726,10 @@ class VideoRunner:
             try:
                 tracking.reset()
             finally:
-                release_session = getattr(detection.detector, "release_session", None)
-                if callable(release_session):
-                    release_session()
+                for adapter in (detection.detector, reid):
+                    release_session = getattr(adapter, "release_session", None)
+                    if callable(release_session):
+                        release_session()
         latest = preview_store.snapshot() if preview_store is not None else None
         state = "completed"
         error = None

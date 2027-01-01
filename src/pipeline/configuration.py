@@ -25,7 +25,7 @@ class RunOptions:
     max_frames: int | None = None
     device: str = "auto"
     output_width: int = 1280
-    queue_size: int = 8
+    queue_size: int = 1
     detector_image_size: int = 640
     detector_confidence: float = 0.1
     confirmation_frames: int = 15

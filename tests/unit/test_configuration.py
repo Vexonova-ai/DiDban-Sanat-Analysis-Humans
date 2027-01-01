@@ -36,7 +36,7 @@ def test_configuration_defaults() -> None:
         "fashion": {"model": "mattmdjaga/segformer_b2_clothes", "device": "auto", "enabled": True},
         "pipeline": {
             "workers": 3,
-            "queue_size": 8,
+            "queue_size": 1,
             "execution_mode": "threaded",
             "preview_max_side": 960,
             "preview_fps": 2.0,

@@ -138,6 +138,15 @@ def summarize_comparison(
         tuple(measurement.get(field) for field in WORKLOAD_FIELDS) for measurement in completed
     }
     reasons = []
+    graph_modes = {
+        tuple(
+            (measurement.get("runtime") or {}).get("models", {}).get(name, {}).get("cuda_graph")
+            for name in ("detection", "reid")
+        )
+        for measurement in completed
+    }
+    if len(graph_modes) > 1:
+        reasons.append("Measured trials used different CUDA graph settings")
     if not source_unchanged:
         reasons.append("Input file metadata changed during benchmarking")
     if not models_unchanged:

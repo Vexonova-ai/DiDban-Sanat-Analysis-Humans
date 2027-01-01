@@ -1,9 +1,10 @@
 """Optional monotonic timing and queue statistics for the shared video runner."""
 
+from collections import deque
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from threading import Lock
-from time import perf_counter
+from time import monotonic_ns, perf_counter
 
 import numpy as np
 
@@ -143,6 +144,8 @@ class RunProfiler:
         self._latency_count = 0
         self._latency_last = 0.0
         self._inflight: dict[int, float] = {}
+        self._captures: dict[int, int] = {}
+        self._recent_results: deque[float] = deque(maxlen=1024)
         self._latencies: list[float] = []
         self.queues: dict[str, QueueProfile] = {}
 
@@ -211,11 +214,19 @@ class RunProfiler:
             self._totals["decode"] += now - started
             self._inflight[frame_id] = started
 
+    def captured(self, frame_id: int, timestamp_ns: int) -> None:
+        """Associate native read completion with an in-flight live packet."""
+        with self._lock:
+            self._captures[frame_id] = timestamp_ns
+
     def completed(self, frame_id: int) -> None:
         """Match a completed frame with its own decode timestamp, regardless of thread."""
         now = perf_counter()
         with self._lock:
             elapsed = now - self._inflight.pop(frame_id)
+            captured = self._captures.pop(frame_id, None)
+            if captured is not None:
+                self._recent_results.append((monotonic_ns() - captured) / 1e9)
             if self.detailed:
                 self._latencies.append(elapsed)
             self._latency_count += 1
@@ -247,6 +258,9 @@ class RunProfiler:
                 "latency_mean_ms": self._latency_total * 1000 / count if count else None,
                 "latency_last_ms": self._latency_last * 1000 if count else None,
                 "latency_frames": count,
+                "capture_to_result_last_ms": (
+                    self._recent_results[-1] * 1000 if self._recent_results else None
+                ),
                 "failure_stage": self.failure_stage,
                 "stages": stages,
                 "queues": {name: queue.live() for name, queue in self.queues.items()},
@@ -305,6 +319,7 @@ class RunProfiler:
                 else None,
             },
             "latency_seconds": summarize(self._latencies, frames, self._latency_total),
+            "recent_capture_to_result_seconds": distribution(list(self._recent_results)),
             "stage_seconds": {
                 name: summarize(values, self._counts[name], self._totals[name])
                 for name, values in self._samples.items()

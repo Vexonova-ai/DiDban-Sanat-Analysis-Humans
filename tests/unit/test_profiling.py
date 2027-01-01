@@ -9,6 +9,21 @@ from src.pipeline.profiling import QueueProfile, RunProfiler, distribution
 from src.pipeline.resources import ResourceSampler, parse_gpu_sample
 
 
+def test_live_latency_matches_capture_by_frame_and_bounds_history(monkeypatch):
+    profiler = RunProfiler(detailed=False)
+    monkeypatch.setattr("src.pipeline.profiling.monotonic_ns", lambda: 2_000_000_000)
+    assert profiler.live()["capture_to_result_last_ms"] is None
+    profiler.captured(0, 0)
+    for index in range(1, 1030):
+        profiler.decoded(index, 0.0)
+        profiler.captured(index, 1_950_000_000)
+        profiler.completed(index)
+    # A pending frame at cancellation must not appear in the completed window.
+    assert profiler.live()["capture_to_result_last_ms"] == 50
+    recent = profiler.report()["recent_capture_to_result_seconds"]
+    assert recent["count"] == 1024 and recent["p99"] == 0.05
+
+
 def test_distribution_linear_percentiles_and_empty_samples():
     values = distribution([1.0, 2.0, 3.0, 4.0])
     assert values["count"] == 4 and values["total"] == 10
@@ -83,6 +98,30 @@ def test_resource_sampler_gracefully_reports_missing_optional_providers(monkeypa
     assert info["torch_cuda_allocator"]["peak_allocated_bytes"] is None
 
 
+def test_dashboard_sampling_bounds_timing_history_but_preserves_lifetime_metrics(monkeypatch):
+    sampler = ResourceSampler("auto", wait_for_first=False)
+    monkeypatch.setitem(sys.modules, "psutil", None)
+    monkeypatch.setattr(sampler, "_smi", "nvidia-smi")
+    from types import SimpleNamespace
+
+    def gpu(*args, **kwargs):
+        percent = 100 if sampler._count == 1 else 0
+        return SimpleNamespace(stdout=f"0, GPU, {percent}, 512, 4096\n")
+
+    monkeypatch.setattr("src.pipeline.resources.subprocess.run", gpu)
+    monkeypatch.setattr(sampler._stop, "wait", lambda _: sampler._count >= 1100)
+    sampler._sample_loop()
+    report = sampler.report()
+    assert sampler.latest()["sample_count"] == report["sample_count"] == 1100
+    assert report["sample_gap_seconds"]["count"] == 1024
+    assert report["sample_service_seconds"]["count"] == 1024
+    assert report["physical_gpus"]["0"]["metrics"]["utilization_percent"] == {
+        "count": 1100,
+        "mean": 100 / 1100,
+        "peak": 100,
+    }
+
+
 def _trial(mode, rate, frames=10):
     counts = dict(
         frames=frames,
@@ -115,6 +154,15 @@ def _trial(mode, rate, frames=10):
             },
         },
     }
+
+
+def test_comparison_withholds_ratio_for_mixed_graph_and_eager_trials():
+    trials = [_trial("sequential", 10), _trial("threaded", 20)]
+    for trial in trials:
+        trial["measurement"]["runtime"] = {"models": {"detection": {"cuda_graph": True}}}
+    assert summarize_comparison(trials, 1, True)["eligible"]
+    trials[1]["measurement"]["runtime"]["models"]["detection"]["cuda_graph"] = False
+    assert not summarize_comparison(trials, 1, True)["eligible"]
 
 
 def test_comparison_uses_medians_and_rejects_mismatched_workloads():

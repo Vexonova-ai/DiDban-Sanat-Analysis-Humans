@@ -38,7 +38,7 @@ Three application worker threads have these responsibilities:
 2. Tracking: ByteTrack, OSNet, identity management, buffer and quality selection.
 3. Fashion and Storage: segmentation, masks, attributes and persistence.
 
-Two bounded queues initially hold eight packets each. Backpressure bounds packet
+Two bounded queues each hold one waiting packet by default. Backpressure bounds packet
 counts, not total bytes: frames and crops vary in size. Ordered processing and empty
 detection packets preserve tracker progression. Library-internal threads are separate
 from the three application workers.

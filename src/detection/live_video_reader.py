@@ -157,6 +157,12 @@ class LiveVideoReader:
         self._fps_estimated = True
         self._frame_clock = (0, 0, 0)
 
+    @property
+    def last_capture_ns(self) -> int | None:
+        """Monotonic timestamp immediately after the most recent successful native read."""
+        count, _, last = self._frame_clock
+        return last if count else None
+
     def status(self) -> dict:
         """Return redacted source state and the rate delivered to the pipeline."""
         count, first, last = self._frame_clock

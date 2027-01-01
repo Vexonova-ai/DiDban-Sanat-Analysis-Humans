@@ -8,6 +8,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from src.cuda_replay import CudaReplay
+
 try:
     import torch
 except ModuleNotFoundError:
@@ -160,6 +162,10 @@ class ReIDModel:
         self._device = _resolve_device(c.device)
         net = backbone if backbone is not None else _load_osnet(c)
         self._net = net.to(self._device).eval()
+        self._graph: CudaReplay | None = None
+        self._can_capture = (
+            backbone is None and self._device.type == "cuda" and c.model_name == "osnet_x1_0"
+        )
         for param in self._net.parameters():
             param.requires_grad_(False)
 
@@ -171,12 +177,21 @@ class ReIDModel:
     def warmup(self) -> None:
         """Exercise preprocessing and inference on an artificial crop."""
         width, height = self._size
-        self.extract(np.full((height, width, 3), 127, dtype=np.uint8))
+        sample = np.full((height, width, 3), 127, dtype=np.uint8)
+        self.extract(sample)
+        if self._can_capture:
+            self._graph = CudaReplay.prepare(self._preprocess(sample), self._net)
+
+    def release_session(self) -> None:
+        """Clear the graph's last appearance input and embedding between sessions."""
+        if self._graph is not None:
+            self._graph.clear()
 
     def runtime_info(self) -> dict:
         """Return the actual network parameter device and dtype."""
         parameter = next(self._net.parameters(), None)
         return {
+            "cuda_graph": self._graph is not None,
             "device": str(parameter.device) if parameter is not None else None,
             "dtype": str(parameter.dtype) if parameter is not None else None,
         }
@@ -222,7 +237,14 @@ class ReIDModel:
         batch = self._preprocess(person_image)
 
         with torch.inference_mode():
-            output = self._net(batch)
+            if self._graph is not None and self._graph.matches(batch):
+                try:
+                    output = self._graph(batch)
+                except RuntimeError:
+                    self._graph = None
+                    output = self._net(batch)
+            else:
+                output = self._net(batch)
 
         if not isinstance(output, torch.Tensor) or output.ndim != 2 or output.shape[0] != 1:
             raise ValueError("the ReID network must return a tensor of shape (1, D)")

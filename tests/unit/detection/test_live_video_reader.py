@@ -59,7 +59,11 @@ def test_mocked_camera_and_stream_start_stop_and_restart(mock_capture, source):
     for _ in range(2):
         with reader(source, emit=states.append) as capture:
             assert capture.open()
-            first, second = capture.read(), capture.read()
+            assert capture.last_capture_ns is None
+            first = capture.read()
+            first_read = capture.last_capture_ns
+            second = capture.read()
+            assert capture.last_capture_ns > first_read
             assert (first.frame_id, second.frame_id) == (0, 1)
             assert first.timestamp == 0 < second.timestamp
             assert np.all(first.image == 1) and np.all(second.image == 2)

@@ -204,10 +204,10 @@ All weights remain outside Git.
   inferred from runtime success. Evaluate with authorized, manually labeled video.
 - Processing FPS excludes model initialization. It includes decoding and frame processing;
   startup can be slower than subsequent frame processing.
-- The first `max_frames` decoded frames are processed. Constant-rate video is assumed.
-  Detection, tracking and fashion/storage overlap in three threads with two bounded
-  eight-packet queues by default. Live cameras, audio preservation and cross-video galleries
-  are not part of this test dashboard.
+- Files run through decoder EOF. Live capture runs until stopped or the retry budget
+  is exhausted. Detection, tracking and fashion/storage overlap in three threads.
+  Each FIFO holds one waiting packet by default. Backpressure preserves delivered
+  frame order. See [profiling and CUDA qualification](benchmark.md#fp32-cuda-graph-qualification).
 
 ## Runtime configuration
 
@@ -228,7 +228,7 @@ for a run. Other stage settings come from the loaded configuration.
 | `buffer.ttl_seconds` / `buffer.max_pending` | `30.0` / `256` | Incomplete observation expiry and pending-person capacity. |
 | `buffer.min_crop_pixels` / `buffer.min_sharpness` | `64` / `0.0` | Quality eligibility thresholds. |
 | `fashion.enabled` | `true` | One fashion inference per confirmed identity; `false` disables clothing inference while leaving tracking and confirmation active. |
-| `pipeline.queue_size` | `8` | Maximum packets per FIFO in threaded mode. |
+| `pipeline.queue_size` | `1` | Maximum packets per FIFO in threaded mode. |
 | `pipeline.execution_mode` | `threaded` | Three overlapping stages or the same stages executed sequentially for comparison and diagnosis. |
 | `pipeline.preview_max_side` / `pipeline.preview_fps` | `960` / `2.0` | Longest preview side and maximum JPEG publication rate, independently configurable from export size and source FPS. A rate of zero disables live preview. |
 | `pipeline.resource_sample_interval` | `2.0` | Dashboard host/GPU sample interval in seconds. |

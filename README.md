@@ -52,7 +52,7 @@ flowchart LR
     P --> A
 ```
 
-The job thread consumes tracking packets and owns parsing, persistence and rendering; dedicated detection and tracking threads produce them. Both queues default to eight packets, including frames with zero detections to preserve ordering. The sequential mode uses the same stage functions. Models are reused for compatible runs; tracking, buffer and gallery state are initialized independently per video. The OpenCV live window runs on the calling thread, with its own synchronized display boundary. The browser dashboard uses a loopback-only standard-library HTTP server, incremental gallery updates and a bounded in-memory preview.
+The job thread consumes tracking packets and owns parsing, persistence and rendering; dedicated detection and tracking threads produce them. Both queues default to one waiting packet each, including frames with zero detections to preserve ordering. The sequential mode uses the same stage functions. Models are reused for compatible runs; tracking, buffer and gallery state are initialized independently per video. The OpenCV live window runs on the calling thread, with its own synchronized display boundary. The browser dashboard uses a loopback-only standard-library HTTP server, incremental gallery updates and a bounded in-memory preview.
 
 See [architecture](docs/architecture.md), [data contracts](docs/data_contract.md), and [engineering ownership](docs/module_responsibilities.md).
 
@@ -295,7 +295,7 @@ Edit `configs/pipeline.yaml` or supply `--config`. The runner validates supporte
 | `buffer.ttl_seconds`, `buffer.max_pending` | 30.0, 256 | Incomplete buffer expiry and capacity |
 | `buffer.min_crop_pixels`, `buffer.min_sharpness` | 64, 0.0 | Crop quality eligibility |
 | `fashion.enabled` | true | Parse each confirmed identity once |
-| `pipeline.workers`, `pipeline.queue_size` | 3, 8 | Fixed threaded worker count and bounded FIFO capacity |
+| `pipeline.workers`, `pipeline.queue_size` | 3, 1 | Fixed threaded worker count and bounded FIFO capacity |
 | `pipeline.execution_mode` | threaded | Threaded or sequential processing |
 | `pipeline.preview_max_side`, `preview_fps` | 960, 2.0 | Demand-driven JPEG size and publication rate |
 | `pipeline.resource_sample_interval` | 2.0 | Dashboard resource-monitor sampling interval in seconds |
