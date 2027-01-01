@@ -1757,6 +1757,19 @@ accounts for ten seconds of the 13.37-second source.
   protected review of the existing pull request into develop. Remote RTSP and
   long-duration resource qualification remain release checks.
 
+## Artifact viewer checkpoint
+
+- Extended the shared Person Explorer viewer with full-resolution files, fit and
+  actual-size scaling, pointer panning, recorded metadata, and same-frame artifact
+  selection. The dashboard and explorer galleries use lazy thumbnails and the
+  existing artifact endpoints. Stored categorical masks are displayed with
+  nearest-neighbor scaling and remain unchanged on download.
+- Verified saved artifacts in Chrome at desktop and mobile sizes. The checks
+  exercised zoom, drag, fit, actual size, artifact navigation, expanded viewing, and
+  Escape. Screenshots are in the ignored local output directory. The Python suite
+  passed 656 tests with seven skips, and all six Node tests passed. The next step
+  is dashboard review in the existing branch workflow.
+
 ## Performance checkpoint for #30 and PR #31
 
 - Commit `1d9f481` adds guarded PyTorch CUDA graph replay to the owned YOLOv8n

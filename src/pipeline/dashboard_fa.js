@@ -2,6 +2,9 @@
 (() => {
 'use strict';
 const messages = {
+  "Fit to screen": "اندازهٔ مناسب پنجره",
+  "Actual size": "اندازهٔ واقعی",
+  "Artifact views": "نمای همان فریم",
   "Saved outputs": "خروجی‌های ذخیره‌شده",
   "Inference hardware": "سخت‌افزار پردازش",
   "Automatic analysis uses FP32. CUDA is selected only if the runtime is usable.": "تحلیل خودکار با دقت ⁦FP32⁩ اجرا می‌شود. در صورت آماده بودن محیط ⁦CUDA⁩، پردازش روی کارت گرافیک انجام می‌شود.",
@@ -437,6 +440,8 @@ const messages = {
   "Could not remove the uploaded video.": "ویدئوی بارگذاری‌شده از فضای محلی حذف نشد.",
 };
 const terms = {
+  "dimensions": "ابعاد تصویر (پیکسل)",
+  "category": "دستهٔ تصویر",
   "hat": "کلاه",
   "hair": "مو",
   "sunglasses": "عینک آفتابی",

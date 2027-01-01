@@ -262,8 +262,11 @@ The selected person's overview shows the source crop, indexed parsing mask, and
 segmentation overlay when retained. Use the remaining tabs for semantic regions,
 individual category masks, clothing attributes, source-frame provenance, and stored
 files. The selected tab loads image thumbnails on demand. Open an image for the
-original-resolution viewer, which supports zoom, fullscreen, image navigation, and
-download. **Download person ZIP** packages available files with their session-relative
+original-resolution viewer. It supports drag or touch scrolling when zoomed, fit to
+screen, actual-size viewing, fullscreen, artifact navigation, and original downloads.
+The viewer shows recorded person, category, and source-frame metadata alongside
+decoded image dimensions. The artifact selector switches among available views from
+the same source frame. **Download person ZIP** packages available files with their session-relative
 paths. The stored-files tab also offers individual downloads.
 
 The active list updates from the dashboard's existing job polling when new confirmed

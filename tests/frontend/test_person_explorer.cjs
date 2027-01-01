@@ -184,8 +184,17 @@ test('the gallery opens tabbed details and loads full images only in the viewer'
   assert.equal($('explorerImageDialog').open, true);
   assert.equal(new URL($('explorerFullImage').src, 'http://localhost').searchParams.get('path'), sourcePath);
   assert.doesNotMatch($('explorerFullImage').src, /thumbnail/);
+  const arrow = (target, preventDefault) => ({target, key: 'ArrowLeft', preventDefault});
+  const dialog = $('explorerImageDialog');
+  dialog.onkeydown(arrow($('explorerImageMode'), () => assert.fail('Selector keys must remain native')));
+  assert.match($('explorerFullImage').src, /person.jpg/);
+  let prevented = false;
+  dialog.onkeydown(arrow(dialog, () => { prevented = true; }));
+  assert.equal(prevented, true);
+  assert.match($('explorerFullImage').src, /parsing.png/);
+  $('explorerImagePrev').onclick();
   $('explorerZoomIn').onclick();
-  assert.equal($('explorerZoomReset').textContent, '150%');
+  assert.equal($('explorerZoomValue').textContent, '150%');
   $('explorerImageNext').onclick();
   assert.match($('explorerFullImage').src, /parsing.png/);
   $('explorerCloseImage').onclick();

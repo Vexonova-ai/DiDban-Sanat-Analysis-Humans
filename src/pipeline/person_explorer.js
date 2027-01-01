@@ -26,7 +26,7 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
   let selected = null, selectedPerson = null, current = null, revision = null;
   let sessionToken = 0, galleryToken = 0, personToken = 0, searchTimer;
   let cardNodes = new Map(), tab = 0;
-  let viewer = null, zoom = 1, viewerTrigger;
+  let viewer = null, zoom = 1, viewerTrigger, viewerRequest = 0;
 
   function node(tag, label, cls) {
     const element = document.createElement(tag);
@@ -159,9 +159,15 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
 
   function galleryCard(card) {
     const base = `${root}/${selected}/persons/${card.person_id}`;
-    const button = action(undefined, () => loadPerson(card.person_id, {focus: true}), 'explorer-person');
+    const button = node('div', undefined, 'explorer-person');
+    const session = selected;
+    button.onclick = () => loadPerson(card.person_id, {focus: true});
     button.dataset.person = String(card.person_id);
-    const photo = node('span', undefined, 'explorer-person-image');
+    const photo = card.thumbnail ? action(undefined, event => {
+      event.stopPropagation();
+      openArtifact(session, card.person_id, card.thumbnail.path, photo);
+    }, 'explorer-person-image') : node('span', undefined, 'explorer-person-image');
+    if (card.thumbnail) photo.setAttribute('aria-label', t('Open {0}', t('Person {0}', isolate(card.person_id))));
     if (card.thumbnail) {
       const thumb = node('img');
       thumb.alt = '';
@@ -171,7 +177,10 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
       thumb.src = fileUrl(base, card.thumbnail, true);
       photo.append(thumb);
     } else photo.append(node('small', 'Image unavailable'));
-    const caption = node('span', undefined, 'explorer-person-caption');
+    const caption = action(undefined, event => {
+      event.stopPropagation();
+      loadPerson(card.person_id, {focus: true});
+    }, 'explorer-person-caption');
     caption.append(node('strong', t('Person {0}', isolate(card.person_id))),
       node('small', {analyzed: 'Clothing analysis recorded', confirmed: 'Confirmed', observed: 'Observed'}[card.analysis]));
     if (card.source?.frame_id !== undefined) caption.append(node('small', t('Source frame {0}', number(card.source.frame_id))));
@@ -181,7 +190,9 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
 
   function markPerson() {
     for (const button of gallery.children) {
-      button.setAttribute('aria-pressed', Number(button.dataset.person) === selectedPerson);
+      const pressed = Number(button.dataset.person) === selectedPerson;
+      button.setAttribute('aria-pressed', pressed);
+      button.lastChild?.setAttribute('aria-pressed', pressed);
     }
   }
 
@@ -255,18 +266,61 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
     link.download = file.path.split('/').at(-1);
     image.alt = title;
     image.className = ['parsing', 'mask'].includes(file.kind) ? 'viewer-mask ' + file.kind : '';
-    image.onload = () => notice('explorerImageStatus');
+    const meta = {person_id: viewer.personId, category: file.label ? term(file.label) : null, frame_id: file.frame_id};
+    $('explorerImageFacts').replaceChildren(facts(meta));
+    const views = $('explorerImageMode');
+    views.replaceChildren(...files.flatMap((entry, index) => {
+      if (entry.path !== file.path && (file.frame_id == null || entry.frame_id !== file.frame_id)) return [];
+      const option = node('option', caption(entry));
+      option.value = String(index);
+      return [option];
+    }));
+    views.value = String(index);
+    views.onchange = () => { viewer.index = Number(views.value); refreshViewer(); };
+    image.onload = () => {
+      notice('explorerImageStatus');
+      $('explorerImageFacts').replaceChildren(facts({...meta,
+        dimensions: image.naturalWidth + ' \u00d7 ' + image.naturalHeight}));
+      setZoom(1);
+    };
     image.onerror = () => notice('explorerImageStatus', 'This image is unavailable.');
     image.src = link.href;
     setZoom(1);
     stage.scrollTo(0, 0);
   }
 
+  async function openArtifact(session, personId, path, trigger) {
+    const token = ++viewerRequest;
+    const base = `${root}/${session}/persons/${personId}`;
+    try {
+      const person = await api(base);
+      const files = person.files.filter(file => file.available && file.kind !== 'metadata');
+      const file = files.find(entry => entry.path === path);
+      if (token !== viewerRequest || !trigger.isConnected) return;
+      if (!file) throw Error('Unavailable artifact');
+      showImage(base, files, file, trigger);
+    } catch {
+      if (token === viewerRequest && trigger.isConnected) {
+        viewerTrigger = trigger;
+        image.removeAttribute('src');
+        $('explorerImageTitle').textContent = t('Image unavailable');
+        $('explorerImageFacts').replaceChildren();
+        $('explorerImageMode').replaceChildren();
+        $('explorerImageDownload').removeAttribute('href');
+        $('explorerImagePosition').textContent = '';
+        $('explorerImagePrev').disabled = $('explorerImageNext').disabled = true;
+        notice('explorerImageStatus', 'This image is unavailable.');
+        if (!dialog.open) dialog.showModal();
+      }
+    }
+  }
+
   function showImage(base, files, file, button) {
-    viewer = {base, files, index: files.indexOf(file)};
+    ++viewerRequest;
+    viewer = {base, files, index: files.indexOf(file), personId: Number(base.split('/').at(-1))};
     viewerTrigger = button;
-    refreshViewer();
     if (!dialog.open) dialog.showModal();
+    refreshViewer();
   }
   function moveImage(delta) {
     if (viewer && viewer.index + delta >= 0 && viewer.index + delta < viewer.files.length) {
@@ -274,13 +328,19 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
       refreshViewer();
     }
   }
+  function fitScale() {
+    const scale = Math.min(stage.clientWidth / image.naturalWidth, stage.clientHeight / image.naturalHeight);
+    return Number.isFinite(scale) && scale > 0 ? scale : 1;
+  }
   function setZoom(value) {
     const old = zoom;
-    zoom = Math.min(4, Math.max(1, value));
-    $('explorerImageCanvas').style.setProperty('--viewer-scale', zoom);
-    $('explorerZoomReset').textContent = Math.round(zoom * 100) + '%';
-    $('explorerZoomIn').disabled = zoom >= 4;
-    $('explorerZoomOut').disabled = zoom <= 1;
+    const fit = fitScale();
+    zoom = Math.min(Math.max(8, 1 / fit), Math.max(Math.min(0.25, 1 / fit), value));
+    const canvas = $('explorerImageCanvas');
+    const scale = fit * zoom;
+    canvas.style.setProperty('--image-width', image.naturalWidth * scale + 'px');
+    canvas.style.setProperty('--image-height', image.naturalHeight * scale + 'px');
+    $('explorerZoomValue').textContent = Math.round(scale * 100) + '%';
     if (old !== zoom) {
       const ratio = zoom / old;
       stage.scrollTo((stage.scrollLeft + stage.clientWidth / 2) * ratio - stage.clientWidth / 2,
@@ -307,11 +367,11 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
     syncFullscreen();
   }
 
-  function imageGallery(base, files) {
+  function imageGallery(base, files, artifacts = files) {
     if (!files.length) return empty('No images retained.');
     const group = node('div', undefined, 'explorer-image-group');
     const grid = node('div', undefined, 'explorer-image-grid');
-    const images = files.filter(file => file.available);
+    const images = artifacts.filter(file => file.available && file.kind !== 'metadata');
     const more = action('More images', append);
     let offset = 0;
     function append() {
@@ -356,7 +416,7 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
   function overview(person, base) {
     const order = ['source', 'parsing', 'overlay'];
     const files = order.flatMap(kind => person.files.filter(file => file.kind === kind));
-    const group = imageGallery(base, files);
+    const group = imageGallery(base, files, [...files, ...person.files.filter(file => !files.includes(file))]);
     if (files.length <= 3) group.classList.add('explorer-overview');
     return group;
   }
@@ -502,8 +562,8 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
     body.tabIndex = 0;
     const views = [
       ['Overview', () => overview(person, base)],
-      ['Body and clothing regions', () => imageGallery(base, person.files.filter(file => file.kind === 'part'))],
-      ['Separated masks', () => imageGallery(base, person.files.filter(file => file.kind === 'mask'))],
+      ['Body and clothing regions', () => imageGallery(base, person.files.filter(file => file.kind === 'part'), person.files)],
+      ['Separated masks', () => imageGallery(base, person.files.filter(file => file.kind === 'mask'), person.files)],
       ['Clothing attributes', () => clothing(person)],
       ['Analysis information', () => analysis(person)],
       ['Stored files', () => storedFiles(person, base)],
@@ -584,15 +644,33 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
   $('explorerZoomIn').onclick = () => setZoom(zoom * 1.5);
   $('explorerZoomOut').onclick = () => setZoom(zoom / 1.5);
   $('explorerZoomReset').onclick = () => setZoom(1);
+  $('explorerActualSize').onclick = () => setZoom(1 / fitScale());
   $('explorerFullscreen').onclick = fullscreen;
+  let drag;
+  stage.onpointerdown = event => {
+    if (event.pointerType === 'touch' || event.button !== 0 ||
+      (stage.scrollWidth <= stage.clientWidth && stage.scrollHeight <= stage.clientHeight)) return;
+    event.preventDefault();
+    stage.setPointerCapture(event.pointerId);
+    drag = {x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop};
+  };
+  stage.onpointermove = event => {
+    if (drag) stage.scrollTo(drag.left + drag.x - event.clientX, drag.top + drag.y - event.clientY);
+  };
+  stage.onlostpointercapture = () => { drag = null; };
+  if (globalThis.ResizeObserver) new ResizeObserver(() => {
+    if (viewer && image.naturalWidth) setZoom(zoom);
+  }).observe(stage);
   if (globalThis.ResizeObserver) new ResizeObserver(revealSelectedSession).observe(navigation);
   document.addEventListener('fullscreenchange', syncFullscreen);
   dialog.onkeydown = event => {
-    if (zoom > 1 || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    if (event.target === $('explorerImageMode') || zoom > 1 ||
+      !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
     event.preventDefault();
     moveImage(event.key === 'ArrowLeft' ? 1 : -1);
   };
   dialog.onclose = () => {
+    ++viewerRequest;
     if (document.fullscreenElement === viewerShell) document.exitFullscreen().catch(() => {});
     dialog.classList.remove('viewer-expanded');
     syncFullscreen();
@@ -603,6 +681,7 @@ globalThis.startPersonExplorer = function startPersonExplorer(api, watchActive =
   };
 
   return {
+    openArtifact,
     openSaved(key) {
       sessions.set(key, {id: key, state: 'saved'});
       panel.open = true;

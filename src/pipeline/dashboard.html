@@ -102,8 +102,14 @@
     <div><h3 id="explorerImageTitle"></h3><p id="explorerImageStatus" role="status"></p></div>
     <button id="explorerCloseImage" type="button" autofocus>Close</button>
   </div>
+  <div class="viewer-workspace">
   <div class="viewer-stage" id="explorerImageStage" tabindex="0" aria-label="Image viewer">
     <div class="viewer-canvas" id="explorerImageCanvas"><img id="explorerFullImage" alt=""></div>
+  </div>
+  <aside class="viewer-info">
+    <div id="explorerImageFacts"></div>
+    <label class="field">Artifact views<select id="explorerImageMode"></select></label>
+  </aside>
   </div>
   <div class="viewer-toolbar">
     <div class="explorer-actions">
@@ -114,7 +120,9 @@
     <div class="explorer-actions">
       <button id="explorerZoomIn" type="button" aria-label="Zoom in">+</button>
       <button id="explorerZoomOut" type="button" aria-label="Zoom out">−</button>
-      <button id="explorerZoomReset" type="button" aria-label="Reset zoom" dir="ltr">100%</button>
+      <button id="explorerZoomReset" type="button" aria-label="Fit to screen">Fit to screen</button>
+      <button id="explorerActualSize" type="button">Actual size</button>
+      <output id="explorerZoomValue" dir="ltr"></output>
       <button id="explorerFullscreen" type="button" aria-pressed="false">Fullscreen</button>
       <a id="explorerImageDownload" class="button" download>Download image</a>
     </div>
@@ -408,14 +416,23 @@ function drawGallery(state) {
     if (record.image || record.source_image) {
       const image = element('img');
       image.loading = 'lazy'; image.decoding = 'async';
-      image.src = artifact(record.image || record.source_image);
+      const thumbnail = path => '/api/explorer/sessions/' + job + '/persons/' +
+        record.person_id + '/file?' + new URLSearchParams({path, thumbnail: 1});
+      image.src = thumbnail(record.image || record.source_image);
       image.alt = t('Selected crop of session person {0}', isolate(record.person_id));
-      card.append(image);
+      const openImage = element('button', undefined, 'gallery-image-action');
+      openImage.setAttribute('aria-label', t('Open {0}', image.alt));
+      const sessionKey = job;
+      openImage.onclick = () => personExplorer.openArtifact?.(sessionKey, record.person_id,
+        original ? record.source_image : record.image || record.source_image, openImage);
+      openImage.append(image);
+      card.append(openImage);
+      let original = false;
       if (record.image && record.source_image) {
-        const toggle = element('button','Show original crop'); let original = false;
+        const toggle = element('button','Show original crop');
         toggle.onclick = () => {
           original = !original;
-          image.src = artifact(original ? record.source_image : record.image);
+          image.src = thumbnail(original ? record.source_image : record.image);
           toggle.textContent = t(original ? 'Show segmentation' : 'Show original crop');
         };
         card.append(toggle);
