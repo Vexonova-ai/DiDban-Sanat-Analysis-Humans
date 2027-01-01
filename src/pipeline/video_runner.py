@@ -14,7 +14,14 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 import numpy as np
 
 from src.core.exceptions import PipelineError
-from src.core.schemas import ConfirmedPerson, DetectionPacket, FrameData, TrackedPerson
+from src.core.schemas import (
+    ConfirmedPerson,
+    DetectionPacket,
+    FashionResult,
+    FrameData,
+    TrackedPerson,
+)
+from src.detection.live_video_reader import LiveSource, LiveVideoReader
 from src.pipeline.configuration import RunOptions, resolve_device
 from src.pipeline.preview import PreviewStore
 from src.pipeline.profiling import RunProfiler
@@ -43,6 +50,26 @@ class ModelPaths:
     fashion_revision: str = FASHION_REVISION
 
 
+def _cuda_startup_failure(error: BaseException) -> bool:
+    """Recognize CUDA runtime failures without swallowing model or checkpoint errors."""
+    errors = (
+        "cuda out of memory",
+        "no kernel image is available",
+        "invalid device function",
+        "cublas_status_alloc_failed",
+        "cudnn_status_alloc_failed",
+        "cuda driver version is insufficient",
+        "cuda error: initialization error",
+        "cuda-capable device(s) is/are busy",
+    )
+    current: BaseException | None = error
+    while current is not None:
+        if any(message in str(current).lower() for message in errors):
+            return True
+        current = current.__cause__
+    return False
+
+
 class VideoRunner:
     """Run each video with independent tracker, gallery, buffer and storage state."""
 
@@ -55,7 +82,7 @@ class VideoRunner:
 
     def run(
         self,
-        video: Path,
+        video: Path | LiveSource,
         root: Path,
         options: RunOptions,
         emit: Callable[[dict], None],
@@ -68,6 +95,7 @@ class VideoRunner:
         """Process ordered frames; a synchronous frame sink receives read-only annotated images."""
         if not self._run_lock.acquire(blocking=False):
             raise RuntimeError("This inference runtime is already processing a video")
+        live = None
         try:
             if preview_store is None:
                 if options.save_preview:
@@ -79,8 +107,18 @@ class VideoRunner:
             if profiler is not None:
                 profiler.begin()
             try:
-                return self._run(
-                    video,
+                if isinstance(video, LiveSource):
+                    live = LiveVideoReader(
+                        video,
+                        cancel,
+                        emit,
+                        open_timeout=options.live_open_timeout,
+                        read_timeout=options.live_read_timeout,
+                        reconnect_attempts=options.live_reconnect_attempts,
+                        fallback_fps=options.live_fallback_fps,
+                    )
+                result = self._run(
+                    live if live is not None else video,
                     root,
                     options,
                     emit,
@@ -90,8 +128,15 @@ class VideoRunner:
                     profiler=profiler,
                 )
             finally:
-                if profiler is not None:
-                    profiler.finish()
+                try:
+                    if live is not None:
+                        live.close()
+                finally:
+                    if profiler is not None:
+                        profiler.finish()
+            if live is not None:
+                result.update(live.status())
+            return result
         finally:
             try:
                 if preview_store is not None and not options.save_preview:
@@ -101,7 +146,7 @@ class VideoRunner:
 
     def _run(
         self,
-        video: Path,
+        video: Path | LiveVideoReader,
         root: Path,
         options: RunOptions,
         emit: Callable[[dict], None],
@@ -134,22 +179,27 @@ class VideoRunner:
         root.mkdir(parents=True, exist_ok=True)
         if any(root.iterdir()):
             raise FileExistsError("Session output directory must be empty")
-        probe = cv2.VideoCapture(str(video))
-        try:
-            fps, count = probe.get(cv2.CAP_PROP_FPS), probe.get(cv2.CAP_PROP_FRAME_COUNT)
-            source_size = (
-                probe.get(cv2.CAP_PROP_FRAME_WIDTH),
-                probe.get(cv2.CAP_PROP_FRAME_HEIGHT),
+        live = video if isinstance(video, LiveVideoReader) else None
+        if live is not None:
+            opened = live.open()
+            fps, source_count, source_size = live.fps, None, (0, 0)
+        else:
+            probe = cv2.VideoCapture(str(video))
+            try:
+                fps, count = probe.get(cv2.CAP_PROP_FPS), probe.get(cv2.CAP_PROP_FRAME_COUNT)
+                source_size = (
+                    probe.get(cv2.CAP_PROP_FRAME_WIDTH),
+                    probe.get(cv2.CAP_PROP_FRAME_HEIGHT),
+                )
+                if not probe.isOpened() or not math.isfinite(fps) or fps <= 0:
+                    if profiler is not None:
+                        profiler.fail("source_probe")
+                    raise ValueError("Cannot decode this video or determine its frame rate")
+            finally:
+                probe.release()
+            source_count = (
+                int(count) if math.isfinite(count) and count >= 1 and count == int(count) else None
             )
-            if not probe.isOpened() or not math.isfinite(fps) or fps <= 0:
-                if profiler is not None:
-                    profiler.fail("source_probe")
-                raise ValueError("Cannot decode this video or determine its frame rate")
-        finally:
-            probe.release()
-        source_count = (
-            int(count) if math.isfinite(count) and count >= 1 and count == int(count) else None
-        )
         total = source_count
         if total is not None and options.max_frames is not None:
             total = min(total, options.max_frames)
@@ -182,111 +232,172 @@ class VideoRunner:
         }
         if cancel.is_set():
             return cancelled_before_processing
-        device = resolve_device(options.device)
-        tracking_mode = "ByteTrack + OSNet" if options.use_reid else "ByteTrack only"
-        settings_status = {
-            "device": device,
-            "requested_device": options.device,
-            "precision": "fp32",
-            "tracking_mode": tracking_mode,
-            "confirmation_frames": options.confirmation_frames,
-            "fashion_enabled": options.fashion_enabled,
-            "execution_mode": options.execution_mode,
-        }
-        cancelled_before_processing.update(settings_status)
-        emit({"phase": "Loading models", "total": total, "input_fps": fps, **settings_status})
-        # Cache inference only, keyed by effective settings, never per-video identity state.
-        inference_key = (
-            self.models,
-            device,
-            options.detector_confidence,
-            options.detector_image_size,
-            options.use_reid,
-            options.fashion_enabled,
-        )
-        settings_status["model_cache_reused"] = (
-            self._inference is not None and self._inference_key == inference_key
-        )
-        load_seconds = warmup_seconds = 0.0
-        if self._inference is None or self._inference_key != inference_key:
-            self._inference = None
-            self._inference_key = None
-            self._inference_warmed = False
-            load_started = perf_counter()
-            if cancel.is_set():
-                return cancelled_before_processing
-            detection = DetectionStage(
-                PersonDetector(
-                    self.models.detector,
-                    conf=options.detector_confidence,
-                    image_size=options.detector_image_size,
-                    device=device,
-                ),
-                FramePreprocessor(),
-            )
-            if cancel.is_set():
-                return cancelled_before_processing
-            reid = None
-            if options.use_reid:
-                reid = ReIDModel(
-                    ReIDConfig(
-                        weights_path=str(self.models.reid),
-                        model_name=self.models.reid_model,
-                        device=device,
-                    )
-                )
-            if cancel.is_set():
-                return cancelled_before_processing
-            fashion = None
-            if options.fashion_enabled:
-                fashion = FashionModel(
-                    device=device,
-                    model_id=self.models.fashion_model,
-                    local_files_only=True,
-                    revision=self.models.fashion_revision,
-                    attributes=AttributeExtractor(colors=True),
-                )
-            self._inference = detection, reid, fashion
-            self._inference_key = inference_key
-            load_seconds = perf_counter() - load_started
+        if live is not None and not opened:
             if profiler is not None:
-                profiler.model_load_seconds = load_seconds
-        if cancel.is_set():
-            return cancelled_before_processing
-        detection, reid, fashion = self._inference
-        if options.warmup_models and not self._inference_warmed:
-            emit({"phase": "Warming models"})
-            warmup_started = perf_counter()
-            size = (
-                tuple(int(value) for value in source_size)
-                if all(math.isfinite(value) and value >= 1 for value in source_size)
-                else (options.detector_image_size, options.detector_image_size)
-            )
-            try:
-                warmed_any = False
-                for model, arguments in ((detection.detector, (size,)), (reid, ()), (fashion, ())):
-                    if cancel.is_set():
-                        return cancelled_before_processing
-                    warmup = getattr(model, "warmup", None)
-                    if callable(warmup):
-                        warmup(*arguments)
-                        warmed_any = True
-                if device == "cuda" and warmed_any:
-                    import torch
+                profiler.fail("source_probe")
+            return cancelled_before_processing | {
+                "state": "failed",
+                "phase": "Live connection failed",
+                "termination_reason": live.failure_code,
+                "error": live.failure,
+            }
 
-                    torch.cuda.synchronize()
-                self._inference_warmed = True
-            except BaseException:
+        def prepare_models(
+            device: str,
+        ) -> (
+            "tuple[dict, DetectionStage, ReIDModel | None, "
+            "FashionModel | None, bool, float, float] | None"
+        ):
+            """Prepare the chosen runtime before any frames or artifacts are committed."""
+            half = False
+            if options.detector_precision == "fp16" and device == "cuda":
+                import torch
+
+                half = torch.cuda.get_device_capability() >= (7, 0)
+            tracking_mode = "ByteTrack + OSNet" if options.use_reid else "ByteTrack only"
+            settings_status = {
+                "device": device,
+                "requested_device": options.device,
+                "precision": "fp16" if half else "fp32",
+                "requested_detector_precision": options.detector_precision,
+                "tracking_mode": tracking_mode,
+                "confirmation_frames": options.confirmation_frames,
+                "fashion_enabled": options.fashion_enabled,
+                "execution_mode": options.execution_mode,
+            }
+            cancelled_before_processing.update(settings_status)
+            emit({"phase": "Loading models", "total": total, "input_fps": fps, **settings_status})
+            # Cache inference only, keyed by effective settings, never per-video identity state.
+            inference_key = (
+                self.models,
+                device,
+                half,
+                options.detector_confidence,
+                options.detector_image_size,
+                options.use_reid,
+                options.fashion_enabled,
+            )
+            settings_status["model_cache_reused"] = (
+                self._inference is not None and self._inference_key == inference_key
+            )
+            load_seconds = warmup_seconds = 0.0
+            if self._inference is None or self._inference_key != inference_key:
                 self._inference = None
                 self._inference_key = None
                 self._inference_warmed = False
+                load_started = perf_counter()
+                if cancel.is_set():
+                    return None
+                detection = DetectionStage(
+                    PersonDetector(
+                        self.models.detector,
+                        conf=options.detector_confidence,
+                        image_size=options.detector_image_size,
+                        device=device,
+                    ),
+                    FramePreprocessor(),
+                )
+                if cancel.is_set():
+                    return None
+                if half:
+                    detection.detector.half = True
+                reid = None
+                if options.use_reid:
+                    reid = ReIDModel(
+                        ReIDConfig(
+                            weights_path=str(self.models.reid),
+                            model_name=self.models.reid_model,
+                            device=device,
+                        )
+                    )
+                if cancel.is_set():
+                    return None
+                fashion = None
+                if options.fashion_enabled:
+                    fashion = FashionModel(
+                        device=device,
+                        model_id=self.models.fashion_model,
+                        local_files_only=True,
+                        revision=self.models.fashion_revision,
+                        attributes=AttributeExtractor(colors=True),
+                    )
+                self._inference = detection, reid, fashion
+                self._inference_key = inference_key
+                load_seconds = perf_counter() - load_started
                 if profiler is not None:
-                    profiler.fail("model_warmup")
+                    profiler.model_load_seconds = load_seconds
+            if cancel.is_set():
+                return None
+            detection, reid, fashion = self._inference
+            if options.warmup_models and not self._inference_warmed:
+                emit({"phase": "Warming models"})
+                warmup_started = perf_counter()
+                size = (
+                    tuple(int(value) for value in source_size)
+                    if all(math.isfinite(value) and value >= 1 for value in source_size)
+                    else (options.detector_image_size, options.detector_image_size)
+                )
+                try:
+                    warmed_any = False
+                    for model, arguments in (
+                        (detection.detector, (size,)),
+                        (reid, ()),
+                        (fashion, ()),
+                    ):
+                        if cancel.is_set():
+                            return None
+                        warmup = getattr(model, "warmup", None)
+                        if callable(warmup):
+                            warmup(*arguments)
+                            warmed_any = True
+                    if device == "cuda" and warmed_any:
+                        import torch
+
+                        torch.cuda.synchronize()
+                    self._inference_warmed = True
+                except BaseException as error:
+                    self._inference = None
+                    self._inference_key = None
+                    self._inference_warmed = False
+                    if profiler is not None and not (
+                        options.device == "auto"
+                        and device == "cuda"
+                        and _cuda_startup_failure(error)
+                    ):
+                        profiler.fail("model_warmup")
+                    raise
+                finally:
+                    warmup_seconds = perf_counter() - warmup_started
+                    if profiler is not None:
+                        profiler.model_warmup_seconds = warmup_seconds
+            return settings_status, detection, reid, fashion, half, load_seconds, warmup_seconds
+
+        device = resolve_device(options.device)
+        use_cpu = False
+        try:
+            prepared = prepare_models(device)
+        except Exception as error:
+            if options.device != "auto" or device != "cuda" or not _cuda_startup_failure(error):
                 raise
-            finally:
-                warmup_seconds = perf_counter() - warmup_started
-                if profiler is not None:
-                    profiler.model_warmup_seconds = warmup_seconds
+            use_cpu = True
+        if use_cpu:
+            # Drop the failed cache before retrying with the same models on CPU.
+            self._inference = None
+            self._inference_key = None
+            self._inference_warmed = False
+            device = "cpu"
+            emit({"hardware_fallback": "CUDA startup failed; using CPU."})
+            prepared = prepare_models(device)
+        if prepared is None:
+            return cancelled_before_processing
+        settings_status, detection, reid, fashion, half, load_seconds, warmup_seconds = prepared
+
+        def update_precision() -> None:
+            if half and not detection.detector.half and settings_status["precision"] == "fp16":
+                settings_status["precision"] = "fp32"
+                emit({"precision": "fp32"})
+
+        update_precision()
         settings_status["model_cache_warmed"] = self._inference_warmed
         if cancel.is_set():
             return cancelled_before_processing
@@ -354,7 +465,7 @@ class VideoRunner:
         def detect_frames() -> Iterator[DetectionPacket]:
             nonlocal decoded_frames, detected_frames
             try:
-                reader = VideoReader(video)
+                reader = live if live is not None else VideoReader(video)
             except BaseException:
                 if profiler is not None:
                     profiler.fail("decode")
@@ -378,6 +489,8 @@ class VideoRunner:
                         raise PipelineError("Video frames must be contiguous and ordered")
                     if profiler is not None:
                         profiler.decoded(frame.frame_id, decode_started)
+                        if live is not None and live.last_capture_ns is not None:
+                            profiler.captured(frame.frame_id, live.last_capture_ns)
                     decoded_frames += 1
                     if cancel.is_set():
                         break
@@ -386,6 +499,7 @@ class VideoRunner:
                         profiler.measure("detection", inference=True) if profiler else nullcontext()
                     ):
                         packet = detection.process(frame)
+                        update_precision()
                     timings["detection"] += perf_counter() - step
                     detected_frames += 1
                     yield packet
@@ -408,9 +522,35 @@ class VideoRunner:
             tracked_frames += 1
             return packet.frame, tracks, confirmed
 
+        def save_observation(
+            person: ConfirmedPerson, frame_id: int, parsed: FashionResult | None
+        ) -> dict:
+            with profiler.measure("storage") if profiler else nullcontext():
+                result = storage.save_person(
+                    parsed,
+                    person,
+                    frame_id,
+                    save_crop=options.save_crops,
+                    save_overlay=options.save_overlays,
+                    mask_opacity=options.mask_opacity,
+                )
+                if parsed is None:
+                    session.record_artifacts(result)
+                else:
+                    session.analyze(result)
+                return result
+
         threaded = options.execution_mode == "threaded"
+        capacity = min(options.queue_size, options.live_queue_size) if live else options.queue_size
         transport = (
-            staged_frames(detect_frames, track_frame, cancel, options.queue_size, profiler=profiler)
+            staged_frames(
+                detect_frames,
+                track_frame,
+                cancel,
+                capacity,
+                profiler=profiler,
+                interrupt_source=live.interrupt if live is not None else None,
+            )
             if threaded
             else sequential_frames(detect_frames, track_frame, cancel)
         )
@@ -434,34 +574,27 @@ class VideoRunner:
                     current_masks = []
                     for person in confirmed:
                         session.confirm(person, frame, tracks)
-                        if fashion is None:
-                            gallery.append(
-                                {
-                                    "person_id": person.person_id,
-                                    **session.people[person.person_id]["confirmation"],
-                                }
-                            )
-                            continue
-                        with (
-                            profiler.measure("fashion", inference=True)
-                            if profiler
-                            else nullcontext()
-                        ):
-                            parsed = fashion.predict(person)
-                        with profiler.measure("storage") if profiler else nullcontext():
-                            result = storage.save_person(
-                                parsed,
-                                person,
-                                frame.frame_id,
-                                save_crop=options.save_crops,
-                                save_overlay=options.save_overlays,
-                                mask_opacity=options.mask_opacity,
-                            )
-                            session.analyze(result)
+                        parsed = None
+                        try:
+                            if fashion is not None:
+                                with (
+                                    profiler.measure("fashion", inference=True)
+                                    if profiler
+                                    else nullcontext()
+                                ):
+                                    parsed = fashion.predict(person)
+                        except Exception as error:
+                            try:
+                                save_observation(person, frame.frame_id, None)
+                            except Exception as storage_error:
+                                error.add_note(f"Could not save the selected crop: {storage_error}")
+                            raise
+                        result = save_observation(person, frame.frame_id, parsed)
+                        gallery.append(result)
+                        if parsed is not None:
                             results.append(result)
-                            gallery.append(result)
-                        if person.frame_id == frame.frame_id:
-                            current_masks.append(parsed)
+                            if person.frame_id == frame.frame_id:
+                                current_masks.append(parsed)
                     preview_due = preview_store is not None and preview_store.due(
                         options.preview_fps
                     )
@@ -508,7 +641,9 @@ class VideoRunner:
                                 image,
                                 {
                                     "frames": frames,
-                                    "total": total,
+                                    "total": total
+                                    if total is not None and frames <= total
+                                    else None,
                                     "input_fps": fps,
                                     "processing_fps": frames / elapsed if elapsed else 0,
                                     "device": device,
@@ -548,6 +683,7 @@ class VideoRunner:
                                     "elapsed": elapsed,
                                     "processing_fps": frames / elapsed,
                                     "preview_warning": preview_warning,
+                                    **(live.status() if live is not None else {}),
                                 }
                             )
                         aggregate_people = len(seen)
@@ -590,9 +726,10 @@ class VideoRunner:
             try:
                 tracking.reset()
             finally:
-                release_session = getattr(detection.detector, "release_session", None)
-                if callable(release_session):
-                    release_session()
+                for adapter in (detection.detector, reid):
+                    release_session = getattr(adapter, "release_session", None)
+                    if callable(release_session):
+                        release_session()
         latest = preview_store.snapshot() if preview_store is not None else None
         state = "completed"
         error = None
@@ -612,6 +749,10 @@ class VideoRunner:
             state = "cancelled"
         elif options.max_frames is not None and decoded_frames >= options.max_frames:
             termination = "frame_limit"
+        elif live is not None:
+            termination = live.failure_code or "live_disconnected"
+            state = "failed"
+            error = live.failure or "Live capture ended unexpectedly."
         elif source_count is not None and decoded_frames < source_count:
             termination = "decoder_ended_before_reported_count"
             state = "failed"
@@ -627,6 +768,7 @@ class VideoRunner:
             error = "The video contains no decodable frames."
         else:
             termination = "decoder_end"
+            total = decoded_frames
             if source_count == decoded_frames:
                 count_status = "matched"
             elif source_count is None:
@@ -653,7 +795,7 @@ class VideoRunner:
             "execution": (
                 "Three stages: detection, tracking, fashion/storage" if threaded else "Sequential"
             ),
-            "queue_capacity": options.queue_size if threaded else 0,
+            "queue_capacity": capacity if threaded else 0,
             "stage_seconds": timings,
             "output_width_limit": options.output_width,
             "phase": {
@@ -716,6 +858,7 @@ class VideoRunner:
             ),
             "options": asdict(options),
             **settings_status,
+            **(live.status() if live is not None else {}),
         }
         if profiler is not None:
             report["telemetry"] = profiler.live()

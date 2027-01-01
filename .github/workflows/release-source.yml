@@ -1,0 +1,74 @@
+name: Release Source Policy
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+permissions: {}
+concurrency:
+  group: release-source-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  publish-release-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      checks: write
+      pull-requests: read
+    steps:
+      - name: Check the release source and publish the result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+
+          # A pull_request_target job runs on the base SHA. Publish the required
+          # check on GitHub's test merge commit, never on a reusable head SHA.
+          for attempt in {1..10}; do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '
+              if .base.ref != "main" then
+                "retargeted"
+              elif .mergeable == null then
+                "pending"
+              elif .mergeable == false or .merge_commit_sha == null then
+                "conflicting"
+              else
+                [ (if .head.ref == "develop" and .head.repo.id == .base.repo.id
+                   then "allowed" else "denied" end), .merge_commit_sha ] | join(" ")
+              end
+            ')
+            if [[ "$result" != pending ]]; then
+              break
+            fi
+            sleep 3
+          done
+
+          read -r decision merge_sha <<< "$result"
+          case "$decision" in
+            allowed)
+              conclusion=success
+              message='This release PR originates from develop in this repository.'
+              ;;
+            denied)
+              conclusion=failure
+              message='Pull requests to main must originate from develop in this repository.'
+              ;;
+            retargeted)
+              exit 0
+              ;;
+            *)
+              echo 'GitHub could not calculate a test merge commit. Resolve conflicts or rerun the workflow.' >&2
+              exit 1
+              ;;
+          esac
+
+          gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" \
+            -f 'name=release-source' \
+            -f "head_sha=$merge_sha" \
+            -f 'status=completed' \
+            -f "conclusion=$conclusion" \
+            -f "details_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            -f "output[title]=$message" \
+            -f "output[summary]=$message" \
+            --jq '{name, head_sha, conclusion, integration_id: .app.id, producer: .app.slug}'
+          [[ "$conclusion" == success ]]

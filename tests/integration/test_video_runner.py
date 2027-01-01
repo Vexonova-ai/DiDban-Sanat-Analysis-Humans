@@ -1,10 +1,15 @@
 """Actual decoding, tracking and output codecs with injected test-only inference."""
 
+import csv
 import json
+import multiprocessing
 import signal
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from io import BytesIO
 from threading import Event
+from time import monotonic, sleep
+from urllib.parse import urlencode
 from zipfile import ZipFile
 
 import cv2
@@ -16,14 +21,18 @@ from scripts.benchmark import main as benchmark_main
 from scripts.check_tracking import main as tracking_main
 from src.core.exceptions import InvalidFrameError, StorageError
 from src.core.schemas import Detection, FashionResult
+from src.detection import live_video_reader as live_module
+from src.detection.live_video_reader import LiveSource
 from src.detection.video_reader import VideoReader
 from src.fashion.attribute_extractor import AttributeExtractor
 from src.pipeline.benchmark import BenchmarkOptions, BenchmarkRunner
+from src.pipeline.configuration import LIVE_RETENTION_OFF
 from src.pipeline.dashboard import DashboardHandler, JobManager
 from src.pipeline.preview import PreviewStore
 from src.pipeline.profiling import RunProfiler
 from src.pipeline.video_runner import ModelPaths, RunOptions, VideoRunner
 from tests.fixtures.dashboard_http import credentials, request, serve_dashboard
+from tests.fixtures.live_capture import mock_opencv_worker
 
 
 class SyntheticDetector:
@@ -69,6 +78,253 @@ def input_video(tmp_path, monkeypatch):
     return path
 
 
+@pytest.mark.parametrize("mode", ["sequential", "threaded"])
+def test_live_frames_use_the_shared_ordered_pipeline(tmp_path, input_video, monkeypatch, mode):
+    monkeypatch.setattr(live_module, "_capture_worker", mock_opencv_worker)
+    frames = []
+
+    class Detector(SyntheticDetector):
+        def detect(self, frame):
+            frames.append((frame.frame_id, frame.timestamp, int(frame.image[0, 0, 0])))
+            return super().detect(frame)
+
+    monkeypatch.setattr("src.detection.person_detector.PersonDetector", Detector)
+    profiler = RunProfiler()
+    options = RunOptions(
+        device="cpu",
+        execution_mode=mode,
+        queue_size=1,
+        max_frames=8,
+        confirmation_frames=2,
+        warmup_models=False,
+        **LIVE_RETENTION_OFF,
+    )
+
+    def present(image, stats):
+        sleep(0.04)
+
+    report = VideoRunner(ModelPaths(input_video, input_video)).run(
+        LiveSource(0),
+        tmp_path / "live",
+        options,
+        lambda _: None,
+        Event(),
+        profiler=profiler,
+        frame_sink=present,
+        preview_store=PreviewStore(),
+    )
+    assert report["state"] == "completed" and report["termination_reason"] == "frame_limit"
+    assert report["frames"] == report["decoded_frames"] == report["tracked_frames"] == 8
+    assert [frame for frame, _, _ in frames] == list(range(8))
+    assert [pixel for _, _, pixel in frames] == list(range(1, 9))
+    stamps = [stamp for _, stamp, _ in frames]
+    assert stamps[0] == 0 and all(
+        first < second for first, second in zip(stamps, stamps[1:], strict=False)
+    )
+    assert report["source_reported_frames"] is report["total"] is None
+    assert report["source_state"] == "stopped" and report["capture_fps"] > 0
+    assert report["source_fps_estimated"] and report["skipped_frames"] == 0
+    assert report["preview_frame"] is not None and not report["preview_saved"]
+    if mode == "threaded":
+        queues = profiler.report()["queues"]
+        assert all(queue["peak_depth"] == 1 and queue["capacity"] == 1 for queue in queues.values())
+    with ZipFile(tmp_path / "live/results.zip") as archive:
+        assert "persons.json" in archive.namelist()
+        assert not any(name.endswith((".jpg", ".png", ".webm")) for name in archive.namelist())
+
+
+def test_live_interruption_finalizes_processed_prefix(tmp_path, input_video, monkeypatch):
+    monkeypatch.setattr(live_module, "_capture_worker", mock_opencv_worker)
+    report = VideoRunner(ModelPaths(input_video, input_video)).run(
+        LiveSource(1),
+        tmp_path / "interrupted",
+        RunOptions(
+            device="cpu",
+            live_reconnect_attempts=1,
+            warmup_models=False,
+            **LIVE_RETENTION_OFF,
+        ),
+        lambda _: None,
+        Event(),
+    )
+    assert report["state"] == "failed" and report["termination_reason"] == "live_disconnected"
+    assert report["queue_capacity"] == 1
+    assert report["source_reconnects"] == 1 and report["source_state"] == "failed"
+    assert report["frames"] == report["decoded_frames"] == 2
+    assert (tmp_path / "interrupted/results.zip").is_file()
+
+
+def test_continuous_camera_exceeds_previous_cap_and_releases_workers(
+    tmp_path, input_video, monkeypatch
+):
+    monkeypatch.setattr(live_module, "_capture_worker", mock_opencv_worker)
+    runner = VideoRunner(ModelPaths(input_video, input_video))
+    options = RunOptions(device="cpu", warmup_models=False, **LIVE_RETENTION_OFF)
+    original_children = {child.pid for child in multiprocessing.active_children()}
+    for frames in (305, 3):
+        cancel = Event()
+        root = tmp_path / f"camera-{frames}"
+
+        def present(_image, status, *, frames=frames, cancel=cancel):
+            if status["frames"] == frames:
+                cancel.set()
+
+        result = runner.run(
+            LiveSource(0), root, options, lambda _: None, cancel, frame_sink=present
+        )
+        assert result["frames"] == frames and result["total"] is None
+        assert result["termination_reason"] == "cancelled" and result["source_state"] == "stopped"
+        assert {child.pid for child in multiprocessing.active_children()} == original_children
+        with ZipFile(root / "results.zip") as archive:
+            assert archive.testzip() is None
+            assert json.loads(archive.read("persons.json"))["processed_frames"] == frames
+
+
+def test_cli_live_source_defaults_and_explicit_retention(tmp_path, input_video, monkeypatch):
+    monkeypatch.setattr(live_module, "_capture_worker", mock_opencv_worker)
+    options_seen = []
+    original_run = VideoRunner.run
+
+    def run(self, source, root, options, emit, cancel, **kwargs):
+        options_seen.append(options)
+        assert isinstance(source, LiveSource)
+
+        def present(_image, status):
+            if status["frames"] == 2:
+                cancel.set()
+
+        kwargs["frame_sink"] = present
+        return original_run(self, source, root, options, emit, cancel, **kwargs)
+
+    monkeypatch.setattr(VideoRunner, "run", run)
+    common = [
+        "--camera",
+        "0",
+        "--detector-weights",
+        str(input_video),
+        "--no-reid",
+        "--no-fashion",
+        "--device",
+        "cpu",
+        "--output",
+        str(tmp_path / "cli-live"),
+        "--no-warmup-models",
+    ]
+    assert analyze_main(common) == 130
+    assert analyze_main([*common, "--export", "--format", "avi", "--read-timeout", "3"]) == 130
+    assert all(options.max_frames is None for options in options_seen)
+    assert all(not getattr(options_seen[0], field) for field in LIVE_RETENTION_OFF)
+    assert options_seen[1].export_video and not options_seen[1].save_crops
+    assert options_seen[1].live_read_timeout == 3
+    (video,) = (tmp_path / "cli-live").rglob("annotated.avi")
+    capture = cv2.VideoCapture(str(video))
+    try:
+        assert capture.isOpened()
+        assert capture.get(cv2.CAP_PROP_FRAME_COUNT) == 2
+        assert capture.get(cv2.CAP_PROP_FPS) == pytest.approx(30)
+    finally:
+        capture.release()
+
+
+def test_live_dashboard_explorer_keeps_committed_person_after_cancellation(
+    tmp_path, input_video, monkeypatch
+):
+    monkeypatch.setattr(live_module, "_capture_worker", mock_opencv_worker)
+    blocked, resume = Event(), Event()
+    fashion_calls = []
+
+    class Detector(SyntheticDetector):
+        def detect(self, frame):
+            if frame.frame_id == 7:
+                blocked.set()
+                assert resume.wait(10)
+            return super().detect(frame)
+
+    class Fashion(SyntheticFashion):
+        def predict(self, person):
+            fashion_calls.append((person.person_id, person.frame_id))
+            return super().predict(person)
+
+    monkeypatch.setattr("src.detection.person_detector.PersonDetector", Detector)
+    monkeypatch.setattr("src.fashion.fashion_model.FashionModel", Fashion)
+    manager = JobManager(
+        tmp_path / "dashboard",
+        VideoRunner(ModelPaths(input_video, input_video)),
+        RunOptions(device="cpu", confirmation_frames=2, warmup_models=False),
+    )
+    with serve_dashboard(manager) as server:
+        headers = credentials(server)
+        try:
+            status, _, started = request(
+                server,
+                "POST",
+                "/api/jobs",
+                json.dumps(
+                    {
+                        "source": {"type": "camera", "index": 0},
+                        "max_frames": 20,
+                        "save_crops": True,
+                        "save_masks": True,
+                        "save_overlays": True,
+                        "preview": True,
+                    }
+                ),
+                headers,
+            )
+            assert status == 202
+            key = json.loads(started)["id"]
+            assert blocked.wait(8)
+            base = f"/api/explorer/sessions/{key}/persons"
+            deadline = monotonic() + 5
+            while True:
+                status, _, body = request(server, "GET", base, headers=headers)
+                assert status == 200
+                ids = json.loads(body)["persons"]
+                if ids or monotonic() >= deadline:
+                    break
+                sleep(0.02)
+            (person_id,) = ids
+            route = f"{base}/{person_id}"
+            status, _, body = request(server, "GET", route, headers=headers)
+            assert status == 200 and manager.state(key) == "running"
+            active = json.loads(body)
+            source_frame = active["source"]["frame_id"]
+            assert source_frame < active["source"]["confirmation_frame_id"]
+            assert {item["kind"] for item in active["files"] if item["available"]} == {
+                "source",
+                "overlay",
+                "parsing",
+                "mask",
+                "part",
+                "metadata",
+            }
+            (crop,) = [item["path"] for item in active["files"] if item["kind"] == "source"]
+            original = request(
+                server, "GET", f"{route}/file?{urlencode({'path': crop})}", headers=headers
+            )
+            gallery = request(server, "GET", f"/artifacts/{key}/{crop}", headers=headers)
+            assert original[0] == gallery[0] == 200 and original[2] == gallery[2]
+            assert (
+                request(server, "GET", f"/artifacts/{key}/preview.jpg", headers=headers)[0] == 200
+            )
+            assert request(server, "POST", f"/api/jobs/{key}/cancel", "{}", headers)[0] == 200
+        finally:
+            resume.set()
+        manager.thread.join(8)
+        assert not manager.thread.is_alive() and manager.state(key) == "cancelled"
+        status, _, body = request(server, "GET", route, headers=headers)
+        assert status == 200 and json.loads(body)["files"] == active["files"]
+        status, _, body = request(server, "GET", f"{route}/zip", headers=headers)
+        assert status == 200
+        with ZipFile(BytesIO(body)) as archive:
+            assert archive.testzip() is None
+            names = set(archive.namelist())
+            assert names == {item["path"] for item in active["files"]}
+        manifest = json.loads((manager.root / key / "persons.json").read_text())
+        assert manifest["artifact_index"][str(person_id)][str(source_frame)] in names
+        assert fashion_calls == [(person_id, source_frame)]
+
+
 def test_full_run_creates_playable_video_report_and_archive(tmp_path, input_video):
     output = tmp_path / "run"
     output.mkdir()
@@ -99,9 +355,21 @@ def test_full_run_creates_playable_video_report_and_archive(tmp_path, input_vide
     finally:
         capture.release()
     with ZipFile(output / "results.zip") as archive:
-        assert {"report.json", "annotated.webm", "person-0.jpg", "preview.jpg"} <= set(
-            archive.namelist()
-        )
+        artifacts = record["artifacts"]
+        expected = {
+            "report.json",
+            "annotated.webm",
+            "preview.jpg",
+            artifacts["metadata"],
+            artifacts["source_image"],
+            artifacts["overlay_image"],
+            artifacts["parsing_mask"],
+            artifacts["class_masks"]["Shirt"],
+            artifacts["parts"]["Shirt"],
+        }
+        assert expected <= set(archive.namelist())
+        assert all(archive.namelist().count(name) == 1 for name in expected)
+        assert json.loads(archive.read(artifacts["metadata"])) == record
         assert archive.read("preview.jpg") == previews.snapshot().jpeg
     assert previews.snapshot().frame_id == 24
     assert report["preview_frame"] == 24
@@ -117,6 +385,14 @@ def test_full_run_creates_playable_video_report_and_archive(tmp_path, input_vide
     document = json.loads((output / "persons.json").read_text())
     assert document["session_id"] == report["session_id"] == record["session_id"]
     assert document["persons"][0]["confirmation"]["frame_id"] == source_frame
+    assert document["artifact_index"] == {"0": {str(source_frame): artifacts["metadata"]}}
+    with (output / "persons.csv").open(newline="", encoding="utf-8") as stream:
+        (person_row,) = csv.DictReader(stream)
+    with (output / "categories.csv").open(newline="", encoding="utf-8") as stream:
+        (class_row,) = csv.DictReader(stream)
+    assert person_row["source_image"] == record["source_image"]
+    assert person_row["overlay_image"] == record["image"]
+    assert class_row["mask_path"] == record["paths"]["Shirt"]
 
 
 def test_metadata_only_cli_retains_no_image_artifacts(tmp_path, input_video, monkeypatch):
@@ -150,6 +426,7 @@ def test_metadata_only_cli_retains_no_image_artifacts(tmp_path, input_video, mon
     assert report["encoding"] is None and report["preview_frame"] is None
     assert result["image"] is result["source_image"] is None and result["paths"] == {}
     assert result["categories"][0]["mask_path"] is None
+    assert (session / result["artifacts"]["metadata"]).is_file()
     assert report["aggregates"]["analyzed_people"] == 1
     image_suffixes = {".jpg", ".png", ".webm", ".avi", ".mp4"}
     assert not any(path.suffix in image_suffixes for path in session.rglob("*"))
@@ -435,6 +712,12 @@ def test_two_people_keep_distinct_source_frames_crops_masks_and_colors(
     assert {person["person_id"] for person in document["persons"]} == {
         record["person_id"] for record in report["results"]
     }
+    assert len(document["artifact_index"]) == 2
+    assert {record["artifacts"]["metadata"] for record in report["results"]} == {
+        path
+        for observations in document["artifact_index"].values()
+        for path in observations.values()
+    }
 
 
 @pytest.mark.parametrize("export", [False, True])
@@ -459,11 +742,11 @@ def test_standalone_headless_processing_and_optional_export(
         str(output),
     ]
     if export:
-        args += ["--export", "--format", "avi", "--max-frames", "8"]
+        args += ["--export", "--format", "avi"]
     assert analyze_main(args) == 0
     (session,) = output.iterdir()
     report = json.loads((session / "report.json").read_text())
-    assert report["frames"] == (8 if export else 25)
+    assert report["frames"] == 25 and report["termination_reason"] == "decoder_end"
     assert report["device"] == "cpu" and report["display_wait_seconds"] == 0
     assert report["video"] == ("annotated.avi" if export else None)
     with ZipFile(session / "results.zip") as archive:
@@ -473,7 +756,7 @@ def test_standalone_headless_processing_and_optional_export(
         capture = cv2.VideoCapture(str(session / "annotated.avi"))
         try:
             assert capture.isOpened() and capture.read()[0]
-            assert capture.get(cv2.CAP_PROP_FRAME_COUNT) == 8
+            assert capture.get(cv2.CAP_PROP_FRAME_COUNT) == 25
         finally:
             capture.release()
     else:
@@ -1067,6 +1350,34 @@ def test_repeated_runs_reuse_models_without_reusing_identities(tmp_path, input_v
     assert runner._inference is not models
 
 
+def test_auto_cuda_startup_failure_retries_fp32_on_cpu_before_processing(
+    tmp_path, input_video, monkeypatch
+):
+    attempts = []
+
+    class Detector(SyntheticDetector):
+        def __init__(self, *args, device, **kwargs):
+            self.device = device
+            attempts.append(device)
+
+        def warmup(self, size):
+            if self.device == "cuda":
+                raise RuntimeError("CUDA out of memory")
+
+    monkeypatch.setattr("src.pipeline.video_runner.resolve_device", lambda _: "cuda")
+    monkeypatch.setattr("src.detection.person_detector.PersonDetector", Detector)
+    events = []
+    profiler = RunProfiler()
+    report = VideoRunner(ModelPaths(input_video, input_video)).run(
+        input_video, tmp_path / "fallback", RunOptions(), events.append, Event(), profiler=profiler
+    )
+    assert attempts == ["cuda", "cpu"]
+    assert report["state"] == "completed" and report["frames"] == 25
+    assert report["device"] == "cpu" and report["precision"] == "fp32"
+    assert any(event.get("hardware_fallback") for event in events)
+    assert profiler.report()["failure_stage"] is None
+
+
 def test_model_warmup_runs_once_per_compatible_runtime_and_resets_session_state(
     tmp_path, input_video, monkeypatch
 ):
@@ -1192,6 +1503,7 @@ def test_runtime_applies_model_options_and_reid_refresh(tmp_path, input_video, m
             device="cpu",
             detector_image_size=320,
             detector_confidence=0.25,
+            detector_precision="fp16",
             reid_refresh_frames=5,
             confirmation_frames=4,
         ),
@@ -1199,6 +1511,7 @@ def test_runtime_applies_model_options_and_reid_refresh(tmp_path, input_video, m
         Event(),
     )
     assert detector_args == [{"conf": 0.25, "image_size": 320, "device": "cpu"}]
+    assert report["precision"] == "fp32"
     assert len(reid_calls) == 5
     assert len(fashion_calls) == report["confirmed"] == 1
 
@@ -1213,14 +1526,26 @@ def test_explicit_bytetrack_only_and_disabled_fashion_skip_optional_models(
     monkeypatch.setattr("src.fashion.fashion_model.FashionModel", forbidden)
     runner = VideoRunner(ModelPaths(input_video, input_video))
     options = RunOptions(device="cpu", use_reid=False, fashion_enabled=False)
+    manifests = []
     for name in ("first", "second"):
-        report = runner.run(input_video, tmp_path / name, options, lambda _: None, Event())
+        output = tmp_path / name
+        report = runner.run(input_video, output, options, lambda _: None, Event())
         assert report["tracking_mode"] == "ByteTrack only" and not report["fashion_enabled"]
         assert report["people"] == report["confirmed"] == 1
         assert report["results"] == [] and report["frames"] == 25
         assert len(report["gallery"]) == 1
         assert report["gallery"][0]["confirmation_frame_id"] >= report["gallery"][0]["frame_id"]
-        assert "image" not in report["gallery"][0]
+        (record,) = report["gallery"]
+        assert record["image"] is None and not record["analysis_available"]
+        assert record["labels"] == [] and record["artifacts"]["parsing_mask"] is None
+        assert (output / record["source_image"]).is_file()
+        assert json.loads((output / record["artifacts"]["metadata"]).read_text()) == record
+        assert not (output / "records/results.jsonl").exists()
+        manifests.append(json.loads((output / "persons.json").read_text()))
+    first, second = manifests
+    assert first["session_id"] != second["session_id"]
+    assert first["persons"][0]["track_ids"] == second["persons"][0]["track_ids"]
+    assert first["artifact_index"] == second["artifact_index"]
 
 
 def test_inference_failure_invalidates_runtime_and_next_session_can_run(
@@ -1280,6 +1605,30 @@ def test_failure_after_confirmation_preserves_committed_structured_results(
     result = document["persons"][0]["fashion"]
     assert all((output / path).is_file() for path in result["paths"].values())
     assert (output / result["image"]).is_file()
+
+
+def test_parsing_failure_keeps_available_confirmation_artifacts(tmp_path, input_video, monkeypatch):
+    class FailingFashion(SyntheticFashion):
+        def predict(self, person):
+            raise RuntimeError("parsing failed")
+
+    monkeypatch.setattr("src.fashion.fashion_model.FashionModel", FailingFashion)
+    output = tmp_path / "failed-parsing"
+    with pytest.raises(RuntimeError, match="parsing failed"):
+        VideoRunner(ModelPaths(input_video, input_video)).run(
+            input_video,
+            output,
+            RunOptions(device="cpu", warmup_models=False),
+            lambda _: None,
+            Event(),
+        )
+    manifest = json.loads((output / "persons.json").read_text())
+    assert manifest["state"] == "failed" and manifest["aggregates"]["analyzed_people"] == 0
+    (person,) = manifest["persons"]
+    assert person["fashion"] is None
+    paths = person["artifacts"]
+    assert (output / paths["metadata"]).is_file() and (output / paths["source_image"]).is_file()
+    assert paths["parsing_mask"] is None
 
 
 def test_runtime_rejects_concurrent_sessions(tmp_path, input_video):

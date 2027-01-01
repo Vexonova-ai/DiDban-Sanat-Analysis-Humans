@@ -9,6 +9,8 @@ from threading import Event, Thread
 import numpy as np
 import pytest
 
+from src.detection.live_video_reader import LiveSource
+from src.pipeline.configuration import LIVE_RETENTION_OFF
 from src.pipeline.dashboard import MAX_UPLOAD, DashboardHandler, JobManager, model_status
 from src.pipeline.video_runner import ModelPaths, RunOptions
 from tests.fixtures.dashboard_http import credentials, request, serve_dashboard
@@ -37,6 +39,27 @@ def service(tmp_path):
         yield server
 
 
+def test_persian_dashboard_assets_are_served_locally(service):
+    code, _, body = request(service, "GET", "/")
+    assert code == 200 and b'<html lang="fa" dir="rtl">' in body
+    assert b'<script src="/dashboard_fa.js">' in body
+    assert b'href="/dashboard.css"' in body
+    assert b'<link rel="icon" type="image/jpeg" href="/bina_sanat_veera_logo.jpg">' in body
+    headers = credentials(service)
+    code, media, locale = request(service, "GET", "/dashboard_fa.js", headers=headers)
+    assert code == 200 and media["Content-Type"] == "text/javascript; charset=utf-8"
+    assert b"globalThis.dashboardLocale" in locale
+    code, media, font = request(service, "GET", "/fonts/vazirmatn.woff2", headers=headers)
+    assert code == 200 and media["Content-Type"] == "font/woff2"
+    assert font.startswith(b"wOF2")
+    code, media, css = request(service, "GET", "/dashboard.css", headers=headers)
+    assert code == 200 and media["Content-Type"] == "text/css; charset=utf-8"
+    assert b".source-actions" in css
+    code, media, logo = request(service, "GET", "/bina_sanat_veera_logo.jpg", headers=headers)
+    assert code == 200 and media["Content-Type"] == "image/jpeg"
+    assert logo.startswith(b"\xff\xd8")
+
+
 def test_upload_run_cancel_and_range_download(service):
     headers = credentials(service)
     code, _, body = request(service, "POST", "/api/uploads", b"video", headers)
@@ -61,6 +84,108 @@ def test_upload_run_cancel_and_range_download(service):
     code, info, body = request(service, "GET", f"/artifacts/{key}/annotated.mp4", headers=ranged)
     assert code == 206 and body == b"2345" and info["Content-Type"] == "video/mp4"
     assert request(service, "GET", f"/artifacts/{key}/../../secret", headers=headers)[0] == 404
+
+
+def test_person_gallery_serves_nested_and_legacy_jpegs(service):
+    key = "a" * 32
+    service.manager.jobs[key] = {"state": "completed"}
+    for path in ("records/1/0/person.jpg", "records/1/0/person-overlay.jpg", "person-1.jpg"):
+        image = service.manager.root / key / path
+        image.parent.mkdir(parents=True, exist_ok=True)
+        image.write_bytes(b"retained image")
+        code, headers, body = request(
+            service, "GET", f"/artifacts/{key}/{path}", headers=credentials(service)
+        )
+        assert code == 200 and headers["Content-Type"] == "image/jpeg" and body == b"retained image"
+    for path in ("records/1/0/person.json", "records/1/0/../0/person.jpg"):
+        assert (
+            request(service, "GET", f"/artifacts/{key}/{path}", headers=credentials(service))[0]
+            == 404
+        )
+
+
+def test_dashboard_gallery_rejects_output_links(service, tmp_path):
+    key = "a" * 32
+    service.manager.jobs[key] = {"state": "completed"}
+    elsewhere = tmp_path / "separate-fixture.jpg"
+    elsewhere.write_bytes(b"not a job artifact")
+    directory = service.manager.root / key
+    directory.mkdir()
+    try:
+        (directory / "person-1.jpg").symlink_to(elsewhere)
+    except OSError:
+        pytest.skip("This host does not permit creating file symlinks.")
+    assert (
+        request(service, "GET", f"/artifacts/{key}/person-1.jpg", headers=credentials(service))[0]
+        == 404
+    )
+
+
+def test_live_dashboard_requires_an_explicit_action_and_restarts(tmp_path, monkeypatch):
+    class CaptureRunner:
+        def __init__(self):
+            self.started = Event()
+            self.options = []
+
+        def run(self, video, root, options, emit, cancel, *, preview_store=None):
+            assert isinstance(video, LiveSource)
+            root.mkdir()
+            (root / "report.json").write_text("{}", encoding="utf-8")
+            self.options.append(options)
+            emit({"source_kind": video.kind, "source_state": "connected"})
+            preview_store.publish(0, np.zeros((16, 16, 3), dtype=np.uint8))
+            self.started.set()
+            assert cancel.wait(5)
+            return {"state": "cancelled", "source_state": "stopped"}
+
+    runner = CaptureRunner()
+    manager = JobManager(tmp_path, runner)
+    monkeypatch.setattr("src.pipeline.dashboard.MAX_LIVE_JOBS", 1)
+    with serve_dashboard(manager) as server:
+        headers = credentials(server)
+        assert not runner.options
+        for data in (
+            {"source": {"type": "camera", "index": -1}},
+            {"source": {"type": "stream", "url": "file:///private.mp4"}},
+            {"source": {"type": "camera", "index": 0}, "upload_id": "other"},
+        ):
+            assert request(server, "POST", "/api/jobs", json.dumps(data), headers)[0] == 400
+        keys = []
+        for source in (
+            {"type": "camera", "index": 0},
+            {"type": "stream", "url": "rtsp://operator:secret@example.invalid/video"},
+        ):
+            runner.started.clear()
+            body = json.dumps({"source": source, "preset": "full_export", "preview": True})
+            assert request(server, "POST", "/api/jobs", body)[0] == 403
+            code, _, payload = request(server, "POST", "/api/jobs", body, headers)
+            assert code == 202
+            key = json.loads(payload)["id"]
+            keys.append(key)
+            assert runner.started.wait(5)
+            status, _, snapshot = request(server, "GET", f"/api/jobs/{key}", headers=headers)
+            assert status == 200 and json.loads(snapshot)["source_state"] == "connected"
+            assert b"secret" not in snapshot and b"example.invalid" not in snapshot
+            assert (
+                request(server, "GET", f"/artifacts/{key}/preview.jpg", headers=headers)[0] == 200
+            )
+            endpoint = f"/artifacts/{key}/preview.jpg?after="
+            code, info, image = request(server, "GET", endpoint + "-1", headers=headers)
+            assert code == 200 and image and info["X-Preview-Frame"] == "0"
+            assert request(server, "GET", endpoint + "0", headers=headers)[0] == 204
+            assert request(server, "GET", endpoint + "-2", headers=headers)[0] == 400
+            assert request(server, "POST", f"/api/jobs/{key}/cancel", "{}", headers)[0] == 200
+            manager.thread.join(5)
+            assert not manager.thread.is_alive()
+            assert manager.snapshot(key)["source_state"] == "stopped"
+        assert len(manager.jobs) == 1
+        assert request(server, "GET", f"/api/jobs/{keys[0]}", headers=headers)[0] == 404
+        assert (tmp_path / keys[0] / "report.json").is_file()
+        assert all(
+            not getattr(options, field)
+            for options in runner.options
+            for field in LIVE_RETENTION_OFF
+        )
 
 
 def test_uploaded_video_is_removed_on_cancel_when_retention_disabled(tmp_path):
@@ -152,12 +277,35 @@ def test_oversized_upload_and_invalid_settings(service):
     for settings in (
         {"max_frames": True},
         {"max_frames": -1},
-        {"max_frames": None},
         {"device": "wrong"},
         {"save_crops": "false"},
         {"retain_uploads": 1},
     ):
         assert request(service, "POST", "/api/jobs", json.dumps(settings), headers)[0] == 400
+
+
+@pytest.mark.parametrize("settings", [{}, {"max_frames": None}])
+def test_dashboard_uses_full_file_and_continuous_live_defaults(service, settings):
+    headers = credentials(service)
+    _, _, body = request(service, "GET", "/api/health", headers=headers)
+    defaults = json.loads(body)["defaults"]
+    assert defaults["max_frames"] is None and defaults["detector_precision"] == "fp32"
+    assert defaults["export_video"] and defaults["save_masks"] and defaults["save_crops"]
+    _, _, uploaded = request(service, "POST", "/api/uploads", b"video", headers)
+    upload = json.loads(uploaded)["upload_id"]
+    for source in ({"upload_id": upload}, {"source": {"type": "camera", "index": 0}}):
+        code, _, body = request(
+            service, "POST", "/api/jobs", json.dumps(source | settings), headers
+        )
+        assert code == 202
+        key = json.loads(body)["id"]
+        options = service.manager.snapshot(key)["options"]
+        assert options["max_frames"] is None and options["detector_precision"] == "fp32"
+        assert options["fashion_enabled"] and options["use_reid"]
+        assert options["save_masks"] == ("upload_id" in source)
+        assert request(service, "POST", f"/api/jobs/{key}/cancel", b"{}", headers)[0] == 200
+        service.manager.thread.join(5)
+        assert service.manager.state(key) == "cancelled"
 
 
 def test_interrupted_upload_is_removed(service):

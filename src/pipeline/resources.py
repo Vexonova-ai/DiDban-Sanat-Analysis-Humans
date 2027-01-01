@@ -4,6 +4,8 @@ import csv
 import math
 import shutil
 import subprocess
+from collections import deque
+from dataclasses import dataclass
 from threading import Event, Thread
 from time import perf_counter
 
@@ -52,12 +54,27 @@ def parse_gpu_sample(output: str) -> list[dict]:
     return devices
 
 
-def _sample_summary(values: list[float]) -> dict:
-    return {
-        "count": len(values),
-        "mean": sum(values) / len(values) if values else None,
-        "peak": max(values) if values else None,
-    }
+@dataclass
+class _Metric:
+    """Preserve exact lifetime counts and peaks without retaining individual samples."""
+
+    count: int = 0
+    total: float = 0.0
+    peak: float | None = None
+    last: float | None = None
+
+    def append(self, value: float) -> None:
+        self.count += 1
+        self.total += value
+        self.last = value
+        self.peak = value if self.peak is None else max(self.peak, value)
+
+    def summary(self) -> dict:
+        return {
+            "count": self.count,
+            "mean": self.total / self.count if self.count else None,
+            "peak": self.peak,
+        }
 
 
 class ResourceSampler:
@@ -71,11 +88,13 @@ class ResourceSampler:
         self._latest: dict = {}
         self._stop, self._ready = Event(), Event()
         self._thread = Thread(target=self._sample_loop, name="didban-resource-sampler")
-        self._metrics: dict[str, list[float]] = {field: [] for field in RESOURCE_FIELDS}
+        self._metrics = {field: _Metric() for field in RESOURCE_FIELDS}
         self._gpus: dict[str, dict] = {}
-        self._timestamps: list[float] = []
-        self._sample_durations: list[float] = []
-        self._warnings: list[str] = []
+        # Dashboard sessions can run indefinitely. Benchmark trials retain exact timings.
+        self._count = 0
+        self._timestamps: deque[float] = deque(maxlen=None if wait_for_first else 1025)
+        self._sample_durations: deque[float] = deque(maxlen=None if wait_for_first else 1024)
+        self._warnings: dict[str, None] = {}
         self._smi = shutil.which("nvidia-smi")
         self._torch = None
         self._cuda_index: int | None = None
@@ -95,7 +114,9 @@ class ResourceSampler:
                     torch.cuda.reset_peak_memory_stats(self._cuda_index)
                     self._peak_reset = True
             except Exception as error:
-                self._warnings.append(f"CUDA allocator metrics unavailable: {type(error).__name__}")
+                self._warnings.setdefault(
+                    f"CUDA allocator metrics unavailable: {type(error).__name__}"
+                )
                 self._torch = None
         self._thread.start()
         if self.wait_for_first:
@@ -110,7 +131,7 @@ class ResourceSampler:
                 self._peak_allocated = self._torch.cuda.max_memory_allocated(self._cuda_index)
                 self._peak_reserved = self._torch.cuda.max_memory_reserved(self._cuda_index)
             except Exception as error:
-                self._warnings.append(f"CUDA peak metrics unavailable: {type(error).__name__}")
+                self._warnings.setdefault(f"CUDA peak metrics unavailable: {type(error).__name__}")
 
     def _sample_gpu(self) -> list[dict]:
         if self._smi is None:
@@ -129,7 +150,7 @@ class ResourceSampler:
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except (OSError, subprocess.SubprocessError) as error:
-            self._warnings.append(f"Physical GPU sampling unavailable: {type(error).__name__}")
+            self._warnings.setdefault(f"Physical GPU sampling unavailable: {type(error).__name__}")
             self._smi = None
             return []
         samples = parse_gpu_sample(result.stdout)
@@ -139,7 +160,7 @@ class ResourceSampler:
             name = sample.pop("name")
             entry = self._gpus.setdefault(index, {"name": name, "samples": {}})
             for key, value in sample.items():
-                values = entry["samples"].setdefault(key, [])
+                values = entry["samples"].setdefault(key, _Metric())
                 if value is not None:
                     values.append(value)
         return samples
@@ -150,7 +171,7 @@ class ResourceSampler:
             try:
                 import psutil
             except ImportError as error:
-                self._warnings.append(f"CPU/RAM sampler unavailable: {type(error).__name__}")
+                self._warnings.setdefault(f"CPU/RAM sampler unavailable: {type(error).__name__}")
             else:
                 try:
                     process = psutil.Process()
@@ -158,11 +179,14 @@ class ResourceSampler:
                     psutil.cpu_percent(None)
                     self._psutil_available = True
                 except (psutil.Error, OSError) as error:
-                    self._warnings.append(f"CPU/RAM sampler unavailable: {type(error).__name__}")
+                    self._warnings.setdefault(
+                        f"CPU/RAM sampler unavailable: {type(error).__name__}"
+                    )
                     process = None
 
             def sample(*, cpu: bool) -> None:
-                previous = {key: len(values) for key, values in self._metrics.items()}
+                self._count += 1
+                previous = {key: values.count for key, values in self._metrics.items()}
                 self._timestamps.append(perf_counter())
                 if process is not None:
                     try:
@@ -177,7 +201,9 @@ class ResourceSampler:
                         self._metrics["system_ram_available_bytes"].append(ram.available)
                         self._metrics["system_ram_total_bytes"].append(ram.total)
                     except (psutil.Error, OSError) as error:
-                        self._warnings.append(f"CPU/RAM sample unavailable: {type(error).__name__}")
+                        self._warnings.setdefault(
+                            f"CPU/RAM sample unavailable: {type(error).__name__}"
+                        )
                 if self._torch is not None:
                     try:
                         self._metrics["torch_allocated_bytes"].append(
@@ -187,12 +213,14 @@ class ResourceSampler:
                             self._torch.cuda.memory_reserved(self._cuda_index)
                         )
                     except Exception as error:
-                        self._warnings.append(f"CUDA sample unavailable: {type(error).__name__}")
+                        self._warnings.setdefault(
+                            f"CUDA sample unavailable: {type(error).__name__}"
+                        )
                 gpus = self._sample_gpu()
                 self._latest = {
-                    "sample_count": len(self._timestamps),
+                    "sample_count": self._count,
                     "metrics": {
-                        key: values[-1] if len(values) > previous[key] else None
+                        key: values.last if values.count > previous[key] else None
                         for key, values in self._metrics.items()
                     },
                     "physical_gpus": gpus,
@@ -210,7 +238,7 @@ class ResourceSampler:
             if self.wait_for_first:
                 sample(cpu=True)
         except Exception as error:
-            self._warnings.append(f"Resource sampler stopped: {type(error).__name__}")
+            self._warnings.setdefault(f"Resource sampler stopped: {type(error).__name__}")
         finally:
             self._ready.set()
 
@@ -220,21 +248,20 @@ class ResourceSampler:
 
     def report(self) -> dict:
         """Summarize sampled averages/peaks and exact CUDA allocator peaks when supported."""
-        gaps = [b - a for a, b in zip(self._timestamps, self._timestamps[1:], strict=False)]
+        times = list(self._timestamps)
+        gaps = [b - a for a, b in zip(times, times[1:], strict=False)]
         return {
             "requested_interval_seconds": self.interval,
-            "sample_count": len(self._timestamps),
+            "sample_count": self._count,
             "sample_gap_seconds": distribution(gaps),
-            "sample_service_seconds": distribution(self._sample_durations),
+            "sample_service_seconds": distribution(list(self._sample_durations)),
             "psutil_available": self._psutil_available,
             "physical_gpu_source": "nvidia-smi" if self._gpus else None,
-            "metrics": {key: _sample_summary(values) for key, values in self._metrics.items()},
+            "metrics": {key: values.summary() for key, values in self._metrics.items()},
             "physical_gpus": {
                 index: {
                     "name": entry["name"],
-                    "metrics": {
-                        key: _sample_summary(values) for key, values in entry["samples"].items()
-                    },
+                    "metrics": {key: values.summary() for key, values in entry["samples"].items()},
                 }
                 for index, entry in self._gpus.items()
             },
@@ -243,5 +270,5 @@ class ResourceSampler:
                 "peak_allocated_bytes": self._peak_allocated,
                 "peak_reserved_bytes": self._peak_reserved,
             },
-            "warnings": list(dict.fromkeys(self._warnings)),
+            "warnings": list(self._warnings),
         }

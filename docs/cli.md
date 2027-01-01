@@ -24,8 +24,8 @@ uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --hea
 # Use the optional standalone FFmpeg executable discovered on PATH.
 uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --headless --device cuda --export --format mp4 --encoder auto
 
-# Live visualization and MJPG AVI export, limited to 300 frames.
-uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --live --export --format avi --max-frames 300
+# Live visualization and MJPG AVI export.
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --live --export --format avi
 
 # Explicit CPU and custom configuration, detector settings and output directory.
 uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --device cpu --config configs/pipeline.yaml --image-size 320 --confidence 0.2 --output outputs/cli
@@ -35,6 +35,39 @@ uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --no-
 ```
 
 ## Controls and statistics
+
+### Camera and network streams
+
+Choose one source. The existing positional argument opens a local file. `--camera 0`
+selects the first local OpenCV device. `--stream URL` selects an authorized RTSP, HTTP,
+or HTTPS video stream. Omit the URL after `--stream` to enter it without terminal echo
+or saving it in shell history. Network capture uses the OpenCV FFmpeg backend.
+
+```powershell
+uv run --no-sync python -m scripts.analyze_video --camera 0 --live
+uv run --no-sync python -m scripts.analyze_video --stream --headless --read-timeout 5 --reconnect-attempts 2
+```
+
+Launching either command opens the selected source. Ctrl+C cancels headless capture.
+In the OpenCV window, Q, Esc, or closing the window stops capture. Live input runs
+continuously with metadata-only retention by default. Explicit `--save-*` or `--export`
+flags enable the selected outputs.
+
+Set `live.open_timeout`, `live.read_timeout`, `live.reconnect_attempts`, and
+`live.fallback_fps` in the pipeline YAML or override them with `--open-timeout`,
+`--read-timeout`, `--reconnect-attempts`, and `--fallback-fps`. Timeouts are in seconds.
+Reconnections use one total budget per run. A failed connection reports a redacted error.
+An interruption after processing starts preserves the completed prefix and reports a failure
+if the reconnect budget is exhausted. Live sources have no reported frame count. Frame
+indices begin at zero and capture timestamps measure monotonic elapsed time from the first
+delivered frame, including gaps during reconnection.
+
+Capture delivery FPS measures frames pulled from OpenCV, including backpressure and
+connection gaps. Processing FPS measures completed frames per processing second.
+The nominal rate reported by OpenCV, or the configured fallback, drives tracking and
+constant-rate playback when video export is enabled. Export playback has its own FPS metric.
+
+### File and live display controls
 
 | Key/action | Effect |
 | --- | --- |
@@ -57,7 +90,8 @@ show periodic progress in the console. The final report records decoded, detecte
 tracked, processed and abandoned frame counts, people/confirmation counts, the
 resolved device, options, processing elapsed time and FPS. Live `display_wait_seconds`
 measures time spent in the synchronized display callback, including pauses. The
-processing wall time and FPS include that waiting; source FPS is video metadata.
+processing wall time and FPS include that waiting. Source FPS is file metadata or the live
+source's nominal rate.
 Upstream inference can overlap display waiting, so subtracting the display wait from
 wall time would not establish isolated inference throughput.
 
@@ -73,15 +107,15 @@ sequential/threaded comparisons, use [the benchmark command](benchmark.md).
 | Argument | Behavior |
 | --- | --- |
 | `video` | Required local input video path. |
-| `--live` / `--headless` | Live OpenCV display or console-only operation (default). |
+| `--live` / `--headless` | OpenCV display or console-only operation (default), independent of input type. |
+| `--camera INDEX` / `--stream [URL]` | Explicit live input for the analysis CLI. The legacy checker and benchmark accept local files. |
 | `--export` / `--no-export` | Write or omit annotated video export (standalone default: omit). |
 | `--format webm\|avi\|mp4` | Export format, configured WebM (VP8) by default, AVI (MJPG), or MP4 (H.264). |
 | `--encoder auto\|software\|nvenc\|opencv` | Encoder preference, configured auto by default. Explicit NVENC requires a successful runtime probe and MP4 output. |
 | `--ffmpeg-path PATH` | Optional path to a standalone FFmpeg executable, discovered on PATH when unset. |
 | `--output PATH` | Parent session directory, default `outputs/cli`. |
 | `--output-width 0\|640\|1280\|1920` | Maximum rendered width, default 1280; 0 preserves source size. |
-| `--max-frames N` | Optional limit from 1 to 20,000; omission processes the entire decodable input. |
-| `--device auto\|cpu\|cuda` | Override the configured device. Auto resolves to CUDA when available. |
+| `--device auto\|cpu\|cuda` | Override the configured device. Auto checks the CUDA FP32 runtime and falls back to CPU when needed. |
 | `--config PATH` | Runtime YAML, default `configs/pipeline.yaml`. |
 | `--detector-weights PATH` | Local YOLO checkpoint, default `weights/yolov8n.pt`. |
 | `--reid-weights PATH` / `--reid-model NAME` | Local OSNet weights and model variant. |
@@ -125,10 +159,10 @@ private and outside Git. On cancellation after processing starts, partial result
 an optional partial video are finalized. Exit codes are 0 for completion, 130 for
 cooperative cancellation, 2 for invalid arguments/configuration, and 1 for runtime failure.
 
-When decoding stops before the positive source frame count and before the requested
-frame limit, the session fails with `decoder_ended_before_reported_count`. Any verified
-video and structured results cover the processed prefix. The CLI exits with code 1.
-Reaching the configured frame limit exits with code 0. OpenCV reports EOF and some
+A file runs through EOF. When decoding stops before the positive source frame count,
+the session fails with `decoder_ended_before_reported_count`. Any verified video and
+structured results cover the processed prefix. The CLI exits with code 1.
+OpenCV reports EOF and some
 decoding errors using the same return value, and container counts can be inaccurate.
 The report's `source_frame_count_status` identifies matched, unavailable, underreported,
 unverified, or potentially overreported/incomplete metadata. EOF with unavailable
@@ -144,3 +178,11 @@ the richer shared session statistics and results archive.
 ```powershell
 uv run --no-sync python -m scripts.check_tracking data/authorized-video.mp4 --detector-weights weights/yolov8n.pt --reid-weights weights/osnet_x1_0_msmt17.pth
 ```
+
+## Detector precision and live buffering
+
+The CLI and benchmark accept `--detector-precision fp32` (default) or
+`--detector-precision fp16`. The YAML equivalent is `detection.precision`.
+Only YOLO uses the experimental half-precision setting. Validate identity,
+selected observations and mask differences on representative footage before use.
+The [dashboard guide](dashboard.md) describes fallback and live buffering.

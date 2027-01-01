@@ -2,7 +2,7 @@
 name: Bug
 about: Report reproducible incorrect behavior
 title: "fix: "
-labels: testing
+labels: bug
 ---
 
 ## Expected and actual behavior

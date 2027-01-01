@@ -1,5 +1,6 @@
 """Deterministic detection and real codec tests without pretrained weights."""
 
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -15,6 +16,29 @@ from src.detection.person_detector import PersonDetector
 from src.detection.preprocessor import FramePreprocessor
 from src.detection.stage import DetectionStage
 from src.detection.video_reader import VideoReader
+
+
+def test_half_failure_reloads_fp32_and_retries_same_frame(monkeypatch, tmp_path: Path) -> None:
+    """A failed backend cannot leak half weights into the retry or following frame."""
+    weights = tmp_path / "local.pt"
+    weights.touch()
+    half, full = Mock(), Mock()
+    half.predict.side_effect = RuntimeError("unsupported precision")
+    full.predict.return_value = [SimpleNamespace(boxes=[])]
+    loader = Mock(side_effect=[half, full])
+    monkeypatch.setitem(sys.modules, "ultralytics", SimpleNamespace(YOLO=loader))
+    monkeypatch.setitem(
+        sys.modules, "ultralytics.cfg", SimpleNamespace(DEFAULT_CFG_DICT={"quantize": None})
+    )
+    detector = PersonDetector(weights, device="cuda")
+    detector.half = True
+    image = np.zeros((8, 10, 3), dtype=np.uint8)
+    assert detector.detect(FrameData(0, 0.0, image)) == []
+    assert detector.detect(FrameData(1, 0.1, image)) == []
+    assert half.predict.call_args.kwargs["quantize"] == 16
+    assert full.predict.call_count == 2
+    assert full.predict.call_args_list[0].kwargs["source"] is image
+    assert not detector.half and "quantize" not in full.predict.call_args.kwargs
 
 
 def test_validation_and_crop() -> None:

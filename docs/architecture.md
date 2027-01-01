@@ -1,5 +1,10 @@
 # Implemented architecture
 
+The [release candidate](FEATURE_RELEASE.md) adds a pull-based OpenCV capture process
+for cameras and network streams at the input boundary. It hands off one frame at a
+time to the existing ordered stages. Person Explorer reads saved manifests and the
+dashboard's published gallery records through the loopback service.
+
 The local dashboard implements ordered bounded worker queues.
 
 ```mermaid
@@ -33,7 +38,7 @@ Three application worker threads have these responsibilities:
 2. Tracking: ByteTrack, OSNet, identity management, buffer and quality selection.
 3. Fashion and Storage: segmentation, masks, attributes and persistence.
 
-Two bounded queues initially hold eight packets each. Backpressure bounds packet
+Two bounded queues each hold one waiting packet by default. Backpressure bounds packet
 counts, not total bytes: frames and crops vary in size. Ordered processing and empty
 detection packets preserve tracker progression. Library-internal threads are separate
 from the three application workers.

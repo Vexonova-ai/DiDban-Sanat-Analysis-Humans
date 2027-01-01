@@ -1,20 +1,31 @@
 """Validated runtime settings shared by programmatic and dashboard callers."""
 
 import math
+import os
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
+
+LIVE_RETENTION_OFF = {
+    "export_video": False,
+    "save_masks": False,
+    "save_crops": False,
+    "save_overlays": False,
+    "save_preview": False,
+    "retain_uploads": False,
+}
 
 
 @dataclass(frozen=True)
 class RunOptions:
     """Per-run settings; the first three positional arguments remain compatible."""
 
-    max_frames: int | None = 300
+    max_frames: int | None = None
     device: str = "auto"
     output_width: int = 1280
-    queue_size: int = 8
+    queue_size: int = 1
     detector_image_size: int = 640
     detector_confidence: float = 0.1
     confirmation_frames: int = 15
@@ -42,8 +53,31 @@ class RunOptions:
     draw_boxes: bool = True
     draw_masks: bool = True
     mask_opacity: float = 0.55
+    live_open_timeout: float = 8.0
+    live_read_timeout: float = 5.0
+    live_reconnect_attempts: int = 2
+    live_fallback_fps: float = 30.0
+    detector_precision: str = "fp32"
+    live_queue_size: int = 1
 
     def __post_init__(self) -> None:
+        if self.detector_precision not in ("fp32", "fp16"):
+            raise ValueError("Detector precision must be fp32 or fp16")
+        if type(self.live_queue_size) is not int or self.live_queue_size < 1:
+            raise ValueError("Live queue size must be positive")
+        for value in (self.live_open_timeout, self.live_read_timeout):
+            if type(value) not in (int, float) or not 0.1 <= value <= 60:
+                raise ValueError("Live open and read timeouts must be between 0.1 and 60 seconds.")
+        if (
+            type(self.live_reconnect_attempts) is not int
+            or not 0 <= self.live_reconnect_attempts <= 10
+        ):
+            raise ValueError("Live reconnect attempts must be an integer between 0 and 10.")
+        if (
+            type(self.live_fallback_fps) not in (int, float)
+            or not 1 <= self.live_fallback_fps <= 120
+        ):
+            raise ValueError("Live fallback FPS must be between 1 and 120.")
         if self.max_frames is not None and (
             type(self.max_frames) is not int or not 1 <= self.max_frames <= 20000
         ):
@@ -93,9 +127,9 @@ class RunOptions:
         if (
             type(self.preview_fps) not in (int, float)
             or not math.isfinite(self.preview_fps)
-            or not 0 <= self.preview_fps <= 10
+            or not 0 <= self.preview_fps <= 30
         ):
-            raise ValueError("preview_fps must be between 0 and 10")
+            raise ValueError("preview_fps must be between 0 and 30")
         if (
             type(self.resource_sample_interval) not in (int, float)
             or not math.isfinite(self.resource_sample_interval)
@@ -125,7 +159,7 @@ class RunOptions:
             raise ValueError("Pipeline configuration must be a mapping")
         defaults = cls()
         sections: dict[str, dict] = {}
-        for name in ("detection", "tracking", "buffer", "fashion", "pipeline", "storage"):
+        for name in ("detection", "tracking", "buffer", "fashion", "pipeline", "storage", "live"):
             section = config.get(name, {})
             if not isinstance(section, dict):
                 raise ValueError(f"Configuration section {name} must be a mapping")
@@ -133,6 +167,7 @@ class RunOptions:
         detection, tracking = sections["detection"], sections["tracking"]
         buffer, fashion, pipeline = sections["buffer"], sections["fashion"], sections["pipeline"]
         storage = sections["storage"]
+        live = sections["live"]
         if type(pipeline.get("workers", 3)) is not int or pipeline.get("workers", 3) != 3:
             raise ValueError("The threaded pipeline requires three workers")
         if tracking.get("algorithm", "bytetrack") != "bytetrack":
@@ -145,6 +180,8 @@ class RunOptions:
             raise ValueError("Detection and fashion must use the same device")
         return cls(
             device=device,
+            detector_precision=detection.get("precision", defaults.detector_precision),
+            live_queue_size=live.get("queue_size", defaults.live_queue_size),
             queue_size=pipeline.get("queue_size", defaults.queue_size),
             detector_image_size=detection.get("image_size", defaults.detector_image_size),
             detector_confidence=detection.get("confidence", defaults.detector_confidence),
@@ -175,6 +212,12 @@ class RunOptions:
             draw_boxes=pipeline.get("draw_boxes", defaults.draw_boxes),
             draw_masks=pipeline.get("draw_masks", defaults.draw_masks),
             mask_opacity=pipeline.get("mask_opacity", defaults.mask_opacity),
+            live_open_timeout=live.get("open_timeout", defaults.live_open_timeout),
+            live_read_timeout=live.get("read_timeout", defaults.live_read_timeout),
+            live_reconnect_attempts=live.get(
+                "reconnect_attempts", defaults.live_reconnect_attempts
+            ),
+            live_fallback_fps=live.get("fallback_fps", defaults.live_fallback_fps),
         )
 
 
@@ -184,10 +227,48 @@ def resolve_device(requested: str) -> str:
         return "cpu"
     try:
         import torch
-    except ModuleNotFoundError:
-        cuda_available = False
-    else:
+
         cuda_available = torch.cuda.is_available()
+        if requested == "auto" and cuda_available:
+            # Verify a real FP32 operation. Enumeration alone can succeed with an
+            # incompatible driver, unsupported device, or exhausted allocator.
+            torch.ones(1, dtype=torch.float32, device="cuda").add_(1).item()
+    except (ImportError, OSError, RuntimeError, AssertionError):
+        cuda_available = False
     if requested == "cuda" and not cuda_available:
         raise ValueError("CUDA was requested but is unavailable in the local PyTorch runtime")
     return "cuda" if cuda_available else "cpu"
+
+
+def runtime_hardware() -> dict:
+    """Describe CPU capacity and CUDA-visible devices without loading models."""
+    cpu_threads = os.cpu_count()
+    try:
+        import psutil
+    except ImportError:
+        pass
+    else:
+        with suppress(psutil.Error, OSError, AttributeError, NotImplementedError):
+            cpu_threads = len(psutil.Process().cpu_affinity()) or cpu_threads
+    hardware = {"cpu_threads": cpu_threads, "cuda_devices": [], "precision": "fp32"}
+    try:
+        import torch
+
+        if not torch.cuda.is_available():
+            return hardware
+        for index in range(torch.cuda.device_count()):
+            try:
+                props = torch.cuda.get_device_properties(index)
+            except (RuntimeError, AssertionError):
+                continue
+            hardware["cuda_devices"].append(
+                {
+                    "index": index,
+                    "name": props.name,
+                    "memory_bytes": props.total_memory,
+                    "capability": [props.major, props.minor],
+                }
+            )
+    except (ImportError, OSError, RuntimeError, AssertionError):
+        pass
+    return hardware

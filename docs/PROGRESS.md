@@ -1496,3 +1496,299 @@ qualification remain open. No release or remote repository action was taken.
 The final local checkpoint follows Phase 4 commit `5a3cb13` and uses the subject
 `docs(release): record final acceptance and usage`. Local reports and screenshots
 remain in ignored `outputs/phase5-acceptance/`.
+
+## Feature release checkpoint - Per-person artifacts and semantic filenames
+
+- Confirmed identities use `records/<person_id>/<source_frame>/` for observation
+  metadata and retained images. The shared runner continues to select one source crop
+  per identity. Storage rejects duplicate observations and rolls back incomplete batches.
+- The existing parsing masks produce indexed parsing PNGs, semantic binary masks, and
+  transparent part PNGs. Part PNGs require both crop and mask retention. Confirmed
+  people retain metadata when parsing or image retention is disabled. See the
+  [storage layout and provenance conventions](storage.md#per-person-artifacts).
+- `persons.json` indexes observation metadata by person and source frame. Existing
+  JSONL records, CSV columns, and ZIP exports resolve the new relative paths. The
+  dashboard gallery can still serve earlier flat JPEGs and the new nested JPEGs.
+- The lightweight pytest suite passed 568 tests with eight expected skips and 100%
+  `src.core` coverage. All three offline pretrained integration cases passed,
+  including the CPU and CUDA sample runs. Ruff lint and format, dashboard JavaScript
+  syntax, and Git whitespace checks passed.
+- Confirmed sources do not carry a detector confidence score. JSON retains confidence
+  values supplied by the parsing result. Part and parsing PNGs add encoding and archive
+  work when retained. This checkpoint did not measure comparative throughput.
+
+The dashboard artifact explorer and live capture are separate feature tasks.
+
+## Feature release checkpoint - Live camera and stream input
+
+- The CLI and loopback dashboard explicitly select local camera or RTSP, HTTP, or HTTPS
+  input. Both use the shared runner and its existing ordered sequential and threaded
+  stages. Each run creates fresh tracking and export state.
+- A separate OpenCV capture process keeps native open, read, and release calls outside
+  the analysis workers. The reader requests one frame at a time through a single shared
+  frame slot. A stopped or timed-out capture releases that process. The session has a
+  finite frame limit and reconnect budget, and capture delivery FPS is reported separately
+  from processing throughput and output playback FPS.
+- Live defaults retain structured metadata. Operators can enable visual retention
+  explicitly. The dashboard reuses the bounded preview store and keeps the most recent
+  eight live job snapshots. Older exports remain local on disk.
+- The lightweight pytest suite passed 588 tests with eight expected skips and 100%
+  `src.core` coverage. Focused reruns covered the dashboard, worker shutdown, and an
+  opted-in AVI export. Ruff lint and format, dashboard JavaScript syntax, and Git
+  whitespace checks passed.
+- Windows tests mocked camera, RTSP, and HTTPS devices. The HTTP test decoded an actual
+  loopback MJPEG stream through OpenCV. Physical webcam, live RTSP/HTTPS endpoints, and
+  real-model live CPU/CUDA runs remain unverified. The [manual webcam checklist](dashboard.md#manual-webcam-validation)
+  covers explicit start, preview, stop, restart, and default retention.
+
+Live input is ready for feature review. Dashboard artifact browsing and release qualification are
+separate assigned tasks.
+
+## Feature release checkpoint - Dashboard Person Explorer
+
+- The dashboard lists active and saved sessions from its configured output root and
+  pages and filters anonymous IDs within the selected session. The active list refreshes
+  when the existing dashboard poll publishes a gallery revision. Initial discovery and
+  explicit refresh are the only scans of the output root.
+- Person views show available source metadata, attributes, and declared artifacts.
+  Thumbnails load on demand, while the image viewer and per-person ZIP use the original
+  stored files. The archive retains their session-relative paths. File resolution rejects
+  traversal, cross-person paths, and symlinks.
+- The explorer reads the existing person manifest and older dashboard reports. The nested
+  storage layout from PR 25 is supported by synthetic contract tests and a local browser
+  fixture. Producing new indexed parsing masks and part images depends on that storage PR.
+- The lightweight pytest suite passed 567 tests with eight expected skips and 100%
+  `src.core` coverage. Both Node behavior tests, Ruff lint and format, and Git whitespace
+  checks passed. Browser checks at 1,280 px and 390 px exercised thumbnails, the original
+  image viewer, combined filters, and missing-mask handling.
+
+The next checkpoint is integration and regression qualification of the release features.
+
+## Feature release checkpoint - Integration and regression review
+
+The public `develop` commit `358bf4b` and `main` commit `a258585` have identical
+source trees. This tree is the pre-feature baseline. The integration candidate
+combines PRs 25, 26, and 27 in an isolated worktree. Merge resolutions preserve
+the live controls, nested gallery links, and both sets of regression tests.
+
+- The baseline passed 562 lightweight tests with eight expected skips. The
+  candidate passed 601 with eight expected skips. Both met the 100% shared-core
+  coverage gate. Both frontend behavior tests, dashboard JavaScript syntax, Ruff
+  lint and format, and four offline pretrained tests passed on the candidate.
+- The combined dashboard test confirms that a mocked camera session publishes
+  one analyzed person, serves the same nested crop through the gallery and
+  Explorer, produces a usable preview, and keeps person artifacts and a valid
+  ZIP after cancellation. Older gallery file routes now use the same contained
+  regular-file opens as the Explorer.
+- The benchmark used the existing runner, pinned local models, Windows, an RTX
+  4050 Laptop GPU, and matching 24-frame inputs from the bundled sample image.
+  The warm-up prefix was 20 frames. Each retained-media median used two trials per
+  execution mode and build with the same crop, mask, overlay and AVI retention
+  settings. A separate metadata-only control used one trial per execution mode
+  and build. An earlier baseline batch was substantially slower across multiple
+  unrelated stages. The final warmed, matched batch is reported below.
+
+| Workload and mode | Processing FPS, baseline → candidate | Median trial P95 frame latency | Peak sampled process RSS | Storage service time | Finalization time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Retained, sequential | 32.51 → 31.19 | 57.4 → 58.7 ms | 1,540 → 1,530 MiB | 27.9 → 59.6 ms | 287 → 435 ms |
+| Retained, threaded | 44.70 → 42.38 | 214.6 → 239.6 ms | 1,542 → 1,546 MiB | 34.3 → 64.9 ms | 304 → 458 ms |
+| Metadata only, sequential | 42.20 → 44.18 | 58.5 → 54.2 ms | 1,516 → 1,492 MiB | 3.2 → 5.2 ms | 109 → 128 ms |
+| Metadata only, threaded | 52.74 → 51.51 | 172.0 → 174.2 ms | 1,542 → 1,519 MiB | 4.8 → 6.2 ms | 100 → 140 ms |
+
+All retained trials processed 24 frames, confirmed and analyzed three people,
+and verified 25 FPS playback. Both threaded queues kept their capacity of eight.
+Median retained queue utilization changed from 7.7% to 6.9% for detection to
+tracking and from 16.5% to 16.4% for tracking to output. A matching CLI run
+verified the same person IDs, crop frames, timestamps, boxes, semantic labels,
+attributes, and decoded class-mask pixels across builds.
+
+Retained images increased from 30 files and 173 KB to 57 files and 365 KB when
+indexed masks and semantic parts were added. The session ZIP grew from 3.76 MB
+to 3.93 MB. OpenCV masked copies cut part assembly and PNG encoding from 15.7 ms
+to 8.9 ms in a replay of the three selected crops with identical output pixels.
+The retained workflow still takes longer because it produces more artifacts.
+Archive replay saved about 10 ms when images were stored without recompression,
+at a cost of about 40 KB per sample ZIP. The archive compression policy was kept.
+
+The protected branches still require review and integration of the feature PRs.
+Physical webcam stop and restart, authorized RTSP and HTTPS reconnects, and an
+extended live and retained-export soak remain release checks. PR 24's main-only
+source gate has a separate rollout and verification step.
+
+## Recovery checkpoint for the Persian dashboard and feature consolidation
+
+- Preserved the integration candidate's artifact, live-input, and Person Explorer
+  commits and merged the existing release governance and documentation branches
+  into the candidate in the primary checkout. Reused
+  [PR 28](https://github.com/Vexonova-ai/DiDban-Sanat-Analysis-Humans/pull/28)
+  and the linked issues. The localization changes are confined to dashboard
+  presentation, its static assets, and the frontend and HTTP checks.
+- Localized the Persian RTL interface using a central catalog and bundled
+  Vazirmatn. Chrome at 1440 and 390 pixels verified layout, filters, the
+  original-image dialog, and downloads. An actual 48-frame CUDA run of the
+  bundled sample produced three confirmed IDs. One person's 20 declared files
+  matched the stored bytes and the person ZIP passed integrity checks.
+- Stopped physical webcam capture after 13 processed frames, then reopened it
+  for a six-frame session. A loopback MJPEG stream recovered once from a forced
+  disconnect and completed 48 frames. These live checks retained metadata only.
+- The final lightweight suite passed 602 tests with eight skips and 100% shared-core
+  coverage. The preceding inference suite passed 648 tests with three skips and
+  100% shared-core coverage, including real CPU and CUDA model checks. The
+  dashboard HTTP suite passed 23 cases including the added local font and locale
+  route test. Three Node tests, Ruff lint and format, and Git whitespace checks
+  passed.
+- Matched CUDA trials used the same retained 48-frame AVI workload with a
+  24-frame warm-up and three runs per mode. Median processing FPS was 11.30
+  versus 10.05 sequentially and 16.54 versus 17.62 with workers, comparing
+  the stable baseline with the candidate. Median trial P95 frame latency was
+  247.1 versus 263.9 ms sequentially and 558.2 versus 614.4 ms with workers.
+  Peak sampled process RSS was 1,522 versus 1,533 MiB sequentially and
+  1,534 versus 1,557 MiB with workers. Both builds processed 48 frames per
+  trial with 132 tracked observations, three confirmed IDs, zero abandoned
+  or skipped frames, and verified 25 FPS AVI playback. The throughput ranges
+  overlap and vary substantially across the short trials.
+- Pending qualification covers authorized RTSP and HTTPS endpoints and an extended
+  live and retained-export resource test. Chrome captures and local validation
+  files are in ignored output paths.
+- GitHub requires passing infrastructure CI and code-owner approval before the
+  candidate can merge into develop. The PR author is the only listed code owner.
+  After the review requirement is resolved through the approved repository
+  process, verify the merged develop head and open the release PR from develop
+  to main. Merge into main only after the project leader personally reviews the
+  dashboard and explicitly authorizes promotion.
+
+## Live performance checkpoint for issue #30
+
+The [benchmark record](benchmark.md#live-preview-and-detector-precision-qualification)
+compares the consolidated candidate with the performance branch. The baseline has
+401 source frames at 30 FPS in the measured clip. A requested 300-frame prefix
+accounts for ten seconds of the 13.37-second source.
+
+- The dashboard waits for the next available JPEG independently of status updates.
+  Capture remains ordered with a configurable live queue limit and no application
+  frame dropping. Chrome reached a median 18.26 preview FPS and 76 ms estimated
+  capture-read-to-display age. Physical camera processing decreased from 27.67 to
+  20.36 FPS across the short trials. All measured camera runs used metadata-only
+  retention.
+- FP32 file processing reached 12.49 FPS from 11.33 FPS. Mean frame latency rose
+  from 546 to 572 ms. The experiment preserved all 124 retained images and six
+  person records. Keep FP32 as the default. Experimental detector FP16 changed
+  two shoe attributes. The synchronous storage path remains appropriate for
+  the measured workload.
+- Local inference tests passed 654 cases with three skips and four warnings.
+  Lightweight tests passed 607 cases with eight skips. Both reached the shared
+  core coverage gate. Three frontend tests, Ruff lint, format and whitespace
+  checks passed. Local measurements are under ignored `outputs/perf/`.
+- Next steps are protected review following PR #28, longer controlled live runs,
+  authorized network-stream qualification and labeled accuracy evaluation.
+  The offline throughput target remains open.
+
+## Persian dashboard usability checkpoint
+
+- Reorganized the RTL dashboard around the source and start or stop controls. Moved
+  detailed settings, model status, resource metrics and stage timing behind
+  disclosure controls. Updated the central Persian catalog and served the original
+  Bina Sanat Veera JPEG locally for navigation and the favicon.
+- A fresh browser opens on a neutral preview. Startup distinguishes empty history,
+  a missing prior selection and a retryable loading failure. Active jobs reconnect
+  to their controls, in-memory completed jobs restore the results view, and retained
+  sessions from a previous service instance open in Session History. These paths use
+  existing job and explorer endpoints.
+- Chrome verified desktop layouts at 1,440 and 1,366 pixels and mobile layouts at
+  390 and 320 pixels. A fresh launch, empty history, missing selection, simulated
+  service failure with retry, completed reload, and archived restore were exercised.
+  A 48-frame CUDA run confirmed three people. For one selected person, all 20
+  available files matched the retained bytes and the original image matched the
+  declared source frame. The browser reattached to an active loopback MJPEG stream
+  and stopped it through the live control. The live run used retention defaults.
+- Pytest passed 650 tests with seven skips and 100% shared-core coverage. All six
+  Node tests, Ruff lint, Ruff format, and the Git whitespace check passed. Chrome
+  screenshots and generated validation files are under ignored output paths.
+- This checkpoint covers the dashboard and loopback validation. Physical cameras,
+  remote RTSP or HTTPS sources, and long-running qualification remain outside its
+  validation. The next step is review of the dashboard in the existing integration
+  workflow.
+
+## Person Explorer workspace checkpoint
+
+- Replaced the session selector with paged summary cards and the ID list with a
+  visual gallery. Added six tabs, a zoomable image viewer, and individual downloads
+  beside the person archive. Session metadata is limited to recorded fields.
+  Existing explorer routes provide optional card projections and keep the original
+  responses for other callers. Manifests and stored artifacts retain their formats.
+- Chrome checks used two saved sessions, including a CUDA run with three analyzed
+  people. All six tabs, session switching and refresh, combined filters, selected
+  person and frame references, image navigation and zoom, and individual and ZIP
+  downloads were exercised. All 20 declared files for the selected person matched the
+  retained bytes. The enlarged viewer filled the browser viewport when headless
+  Chrome declined native fullscreen permission.
+- Layout checks at 1,440, 1,366, 820, 390, and 320 pixels found no page-width overflow.
+  Browser screenshots are under the ignored output directory. Sessions with disabled
+  retention display a missing-image state and keep their available metadata.
+- Pytest passed 651 tests with seven skips and 100% shared-core coverage. The six
+  Node tests and Ruff lint, format, and Git whitespace checks passed. The next step
+  is dashboard review in the existing branch workflow.
+
+## Full-file and continuous-live lifecycle checkpoint
+
+- The dashboard and main analysis CLI now process from the beginning of a file to EOF
+  or run a live source until cancellation or an unrecoverable capture failure.
+  The dashboard uses a single analysis workflow with independent retention choices.
+  Bounded benchmark and legacy diagnostic runs retain explicit frame limits. Existing
+  programmatic and HTTP options remain compatible.
+- Automatic device selection verifies FP32 on the default CUDA device. A recognized
+  device or allocation failure during model preparation retries on CPU before decoding
+  frames. Diagnostics show CPU availability, CUDA device memory, compute capability,
+  and effective device and precision. Automatic FP16 remains disabled following the
+  measured output differences. Live dashboard profiling keeps aggregate timings.
+- Chrome completed a 401-frame file at EOF and verified all 401 exported frames at
+  source playback rate. The automatic CUDA FP32 run analyzed six people. Their source
+  frames, clothing attributes, and 124 retained images and masks matched the qualified
+  FP32 reference. RTL controls were checked at desktop and mobile widths.
+- A loopback network stream processed 310 frames and finalized on stop. A forced
+  disconnect exhausted two reconnect attempts and finalized the available 45-frame
+  prefix as failed. The physical webcam stopped and reopened, with 9 and 8 frames
+  finalized in the two runs. Two local RTSP sessions also stopped and finalized,
+  with 19 and 15 frames. Camera verification retained structured metadata only.
+- The inference environment passed 656 tests with seven skips. The lightweight
+  environment passed 613 tests with eight skips. Both met the 100% shared-core
+  coverage gate. All six Node tests, Ruff lint, Ruff format, and Git whitespace checks
+  passed. A focused rerun passed 13 lifecycle and hardware checks. The next step is
+  protected review of the existing pull request into develop. Remote RTSP and
+  long-duration resource qualification remain release checks.
+
+## Artifact viewer checkpoint
+
+- Extended the shared Person Explorer viewer with full-resolution files, fit and
+  actual-size scaling, pointer panning, recorded metadata, and same-frame artifact
+  selection. The dashboard and explorer galleries use lazy thumbnails and the
+  existing artifact endpoints. Stored categorical masks are displayed with
+  nearest-neighbor scaling and remain unchanged on download.
+- Verified saved artifacts in Chrome at desktop and mobile sizes. The checks
+  exercised zoom, drag, fit, actual size, artifact navigation, expanded viewing, and
+  Escape. Screenshots are in the ignored local output directory. The Python suite
+  passed 656 tests with seven skips, and all six Node tests passed. The next step
+  is dashboard review in the existing branch workflow.
+
+## Performance checkpoint for #30 and PR #31
+
+- Commit `1d9f481` adds guarded PyTorch CUDA graph replay to the owned YOLOv8n
+  and OSNet adapters, sets each ordered FIFO default to one waiting packet,
+  and bounds live resource and capture-to-result telemetry. The benchmark
+  rejects comparisons across different graph settings. Identity association,
+  parsing, output formats, FP32 defaults and cancellation semantics are unchanged.
+- See [measurements and method](benchmark.md#fp32-cuda-graph-qualification).
+  Across three Chrome runs per file configuration, median processing rose from
+  12.83 to 17.06 FPS at 1440p and from 16.54 to 30.21 FPS at 720p. Normalized
+  manifests and all 924 retained images across the two sources matched.
+  Short webcam throughput decreased from 27.20 to 25.67 FPS. The longer
+  camera check confirmed no people. Local RTSP exercised actual parsing.
+  CPU-only runs on a confirmation-heavy prefix were below one FPS.
+- Python 3.12 inference suite passed 669 tests with seven skips. The lightweight
+  suite passed 618 with 16 skips. Both met 100% shared-core coverage. All six
+  Node tests passed. Ruff lint, format and whitespace checks passed. Chrome
+  exercised desktop and mobile viewports. Private inputs, captures, outputs and
+  raw profiles stay outside Git.
+- Next checkpoint is protected review on the existing branch. External RTSP,
+  larger hardware coverage, labeled accuracy and multi-hour stability still need
+  qualification. No release or merge is authorized.

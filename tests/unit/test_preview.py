@@ -7,6 +7,14 @@ import pytest
 from src.pipeline.preview import MAX_PREVIEW_BYTES, MAX_PREVIEW_SIDE, PreviewStore
 
 
+def test_slow_viewer_gets_only_the_latest_frame() -> None:
+    """An obsolete viewer offset must never replay intermediate JPEGs."""
+    store = PreviewStore()
+    for index in range(4):
+        assert store.publish(index, np.zeros((16, 16, 3), dtype=np.uint8))
+    assert store.newer_than(0).frame_id == 3
+
+
 @pytest.mark.parametrize("shape", [(72, 1920), (1920, 72), (64, 32)])
 def test_preview_is_bounded_and_snapshots_are_immutable(shape):
     store = PreviewStore()

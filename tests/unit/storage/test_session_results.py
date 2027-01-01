@@ -2,8 +2,9 @@
 
 import csv
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
+import cv2
 import numpy as np
 import pytest
 
@@ -66,6 +67,7 @@ def test_failed_record_append_rolls_back_masks_and_images(tmp_path, monkeypatch)
     with pytest.raises(StorageError, match="append failure"):
         storage.save_person(fashion(person), person, 1, save_crop=True, save_overlay=True)
     assert not list(tmp_path.rglob("*.png")) and not list(tmp_path.rglob("*.jpg"))
+    assert not list(tmp_path.rglob("person.json"))
     assert not storage.path.exists()
     monkeypatch.setattr(storage, "_append", append)
     result = storage.save_person(fashion(person), person, 1, save_crop=True, save_overlay=True)
@@ -107,7 +109,90 @@ def test_partial_jsonl_write_preserves_previous_record_and_removes_new_artifacts
         storage.save_person(fashion(second), second, 1, save_crop=True, save_overlay=True)
     assert storage.path.read_bytes() == before
     assert all((tmp_path / path).exists() for path in saved["paths"].values())
-    assert not list(tmp_path.glob("person-2*.jpg"))
+    assert not (tmp_path / "records/2").exists()
+
+
+def test_observation_artifacts_preserve_semantics_and_source_pixels(tmp_path):
+    storage = DataStorage(tmp_path, MaskStorage(tmp_path, "records"))
+    labels = ["Hair", "Upper-clothes", "upper clothes", "Pants", "CON", "../../Aux"]
+    expected_names = [
+        "hair.png",
+        "upper_clothes.png",
+        "upper_clothes-2.png",
+        "pants.png",
+        "class_con.png",
+        "class_aux.png",
+    ]
+    saved = []
+    for frame in (0, 3):
+        person = selected(frame=frame)
+        masks = {}
+        for row, label in enumerate(labels):
+            height, width = person.image.shape[:2]
+            region = np.zeros((height, width * 2), dtype=bool)[:, ::2]
+            region[row, :4] = True
+            masks[label] = region
+        if frame:
+            masks = dict(reversed(list(masks.items())))
+        result = FashionResult(person.person_id, frame, masks, {"Hair_confidence": 0.8})
+        record = storage.save_person(result, person, frame + 1, save_crop=True, save_overlay=True)
+        saved.append(record)
+        artifacts = record["artifacts"]
+        folder = PurePosixPath(f"records/1/{frame}")
+        assert record["source_image"] == str(folder / "person.jpg")
+        assert record["image"] == str(folder / "person-overlay.jpg")
+        assert json.loads((tmp_path / artifacts["metadata"]).read_text()) == record
+        assert record["attributes"]["Hair_confidence"] == 0.8
+        assert set(record["labels"]) == set(labels)
+        assert record["paths"] == artifacts["class_masks"]
+        parsing = cv2.imdecode(
+            np.frombuffer((tmp_path / artifacts["parsing_mask"]).read_bytes(), np.uint8),
+            cv2.IMREAD_UNCHANGED,
+        )
+        class_indices = {label: int(index) for index, label in artifacts["parsing_labels"].items()}
+        assert parsing[-1, -1] == 0
+        for label, name in zip(labels, expected_names, strict=True):
+            assert record["paths"][label] == str(folder / "masks" / name)
+            assert artifacts["parts"][label] == str(folder / "parts" / name)
+            np.testing.assert_array_equal(parsing == class_indices[label], masks[label])
+            part = cv2.imdecode(
+                np.frombuffer((tmp_path / artifacts["parts"][label]).read_bytes(), np.uint8),
+                cv2.IMREAD_UNCHANGED,
+            )
+            np.testing.assert_array_equal(part[:, :, 3] == 255, masks[label])
+            np.testing.assert_array_equal(part[masks[label], :3], person.image[masks[label]])
+            assert not part[~masks[label]].any()
+        with pytest.raises(StorageError, match="duplicate"):
+            storage.save_person(result, person, frame + 1, save_crop=True, save_overlay=True)
+    assert all((tmp_path / record["source_image"]).exists() for record in saved)
+
+
+@pytest.mark.parametrize("save_masks, save_crop", [(False, True), (True, False)])
+def test_parts_respect_both_mask_and_crop_retention(tmp_path, save_masks, save_crop):
+    storage = DataStorage(tmp_path, MaskStorage(tmp_path, "records", retain=save_masks))
+    person = selected()
+    result = storage.save_person(
+        fashion(person), person, 1, save_crop=save_crop, save_overlay=False
+    )
+    artifacts = result["artifacts"]
+    assert bool(result["source_image"]) == save_crop
+    assert bool(artifacts["parsing_mask"]) == bool(artifacts["class_masks"]) == save_masks
+    assert artifacts["parts"] == {} and not list(tmp_path.rglob("parts"))
+
+
+def test_all_background_preserves_parsing_without_inventing_classes(tmp_path):
+    storage = DataStorage(tmp_path, MaskStorage(tmp_path, "records"))
+    person = selected()
+    record = storage.save_person(
+        FashionResult(1, 0, {}, {}), person, 1, save_crop=True, save_overlay=False
+    )
+    artifacts = record["artifacts"]
+    assert artifacts["class_masks"] == artifacts["parsing_labels"] == artifacts["parts"] == {}
+    parsing = cv2.imdecode(
+        np.frombuffer((tmp_path / artifacts["parsing_mask"]).read_bytes(), np.uint8),
+        cv2.IMREAD_UNCHANGED,
+    )
+    assert parsing.shape == person.image.shape[:2] and not parsing.any()
 
 
 def test_session_aggregates_use_analyzed_people_and_only_present_garments(tmp_path):
@@ -147,6 +232,10 @@ def test_session_aggregates_use_analyzed_people_and_only_present_garments(tmp_pa
     assert document["persons"][0]["confirmation"]["frame_id"] == 0
     assert document["persons"][0]["confirmation"]["confirmation_frame_id"] == 1
     assert document["persons"][2]["fashion"] is None
+    assert document["artifact_index"] == {
+        "1": {"0": "records/1/0/person.json"},
+        "2": {"0": "records/2/0/person.json"},
+    }
     assert not list(tmp_path.rglob("*.png")) and not list(tmp_path.rglob("*.jpg"))
     with (tmp_path / files["categories_csv"]).open(newline="", encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream))

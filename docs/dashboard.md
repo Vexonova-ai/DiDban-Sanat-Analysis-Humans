@@ -4,6 +4,15 @@ The dashboard runs locally at http://127.0.0.1:8765. It combines the existing mo
 without changing shared data contracts. One background analysis runs at a time;
 the browser remains responsive while models load and frames are processed.
 
+Open <http://127.0.0.1:8765>. The interface is Persian and right-to-left. It
+serves [Vazirmatn v33.003](https://github.com/rastikerdar/vazirmatn/releases/tag/v33.003)
+locally under the bundled [SIL Open Font License](../src/pipeline/fonts/OFL.txt).
+The original Bina Sanat Veera logo is served locally in the header navigation and
+as the browser favicon.
+Model names, identifiers, file paths, and stored filenames retain their original
+representation. The Persian display catalog is in
+[`dashboard_fa.js`](../src/pipeline/dashboard_fa.js).
+
 ## Start
 
 From the repository folder, with the local inference environment already installed:
@@ -16,58 +25,97 @@ Open the printed local URL. Keep the terminal running. Stop it with Ctrl+C.
 The Windows `start_dashboard.cmd` launcher runs the same command.
 Use `--port 8766` if the default port is occupied; open the newly printed URL.
 
-1. Check that all enabled model-readiness indicators say READY. Explicitly disabled
-   optional stages are marked OFF.
+1. On first launch, use the source panel to start an analysis. The header shows
+   whether the models are ready and opens Technical Diagnostics for details.
 2. Choose or drop a video, up to 512 MB. MP4 is recommended for the original browser
    preview; AVI/MOV/MKV support depends on installed browser and decoder codecs.
-3. Select a processing preset and start with 300 frames and Auto compute.
-   Auto selects CUDA when available.
-4. Select Run analysis. Inspect live progress, anonymous session IDs and confirmations.
-5. Compare Original and Analysis. The latest annotated preview is available during
+3. Choose Start Analysis next to the source controls. A file is decoded in order
+   from its beginning through EOF. The dashboard shows a frame count and progress
+   against the source metadata when available. Completion includes pending exports.
+4. Follow analysis progress, anonymous session IDs and confirmations. The defaults
+   use the full detection, tracking, and clothing pipeline with FP32 inference.
+5. Compare the original video and analysis result. When enabled, the annotated preview is available during
    processing, and retained WebM or compatible H.264 MP4 output supports playback when processing completes.
    Review anonymous confirmation cards, garment prevalence and dominant color counts.
-6. Open Preview, export and image retention to control whether video, crops, overlays, masks,
-   final preview and source upload are retained. The session export panel provides
+6. Use Saved Outputs to control whether video, crops, overlays, masks,
+   final preview and source upload are retained. The downloads panel provides
    individual JSON/CSV files, the annotated video when enabled, and the complete ZIP.
 
-## Processing presets
+Session History opens the saved results and per-person files. On reload, the dashboard
+reattaches to an active analysis if one is running. Otherwise it restores the previous
+selection when the in-memory job or saved results are available. A missing previous
+selection and a temporary loading failure have different messages. The latter
+provides a retry action.
 
-The browser starts in Performance Mode. The server exposes the preset settings
-through its health response and applies the selected preset before individual run
-overrides. Changing individual controls selects Custom settings. Device, frame
-limit and output width remain independently configurable.
+## Live input
 
-| Setting | Performance Mode | Visual Analysis Mode | Full Export Mode |
-| --- | --- | --- | --- |
-| Annotated video | Off | Off | MP4, automatic encoder selection |
-| Live preview | Off, optional 640 px preview | 960 px, up to 4 FPS | 960 px, up to 2 FPS |
-| Source crops / segmentation overlays | Off | On | On |
-| Garment masks | Off | Off | On |
-| Final preview | Off | On | On |
-| Uploaded video retention | Off | Off | Off |
-| Structured metadata | Available | Available | Available |
+Select **Local camera** or **Network stream** in the source panel. Enter the
+OpenCV camera index or an authorized stream URL, then select **Start Analysis**.
+The dashboard opens the source only after that action. **Stop live analysis** cancels
+the capture. The Analysis tab uses the existing local JPEG preview and shows the
+connection state and any source error. Technical Diagnostics shows delivered capture
+FPS, processing FPS, and the browser preview rate.
 
-Performance Mode avoids visual work unless the user enables an output.
-Visual Analysis Mode provides annotated previews and selected-crop gallery
-images for authorized local demonstrations. Full Export Mode adds synchronous
-video submission, file verification and optional retained images, which can
-increase processing time and disk usage. Choose WebM, AVI or MP4 and the
-automatic, software, OpenCV or explicit NVENC encoder as appropriate.
-Explicit NVENC requires MP4 and a compatible standalone FFmpeg executable.
-Configure its path using `storage.ffmpeg_path`; auto selection probes runtime
-availability. The configured FP32 inference behavior and model settings
-are shared across presets.
+Live selection sets a 30 FPS preview ceiling and clears image and video retention settings.
+The actual rate depends on capture, processing and browser delivery. The live reader requests one frame per read and the two
+worker queues each hold at most one waiting packet by default. Set `live.queue_size`
+to adjust this bound up to `pipeline.queue_size`. A slow consumer applies backpressure.
+Every delivered frame retains its order. A capture driver or network source can
+buffer or lose frames before OpenCV returns them, outside the application counters.
+Choose retention explicitly in Saved Outputs if you need saved images or video.
+The browser clears the stream URL after starting the job. The server keeps it out of
+status, reports, and capture diagnostics. Structured results remain local.
 
-The individual retention switches apply independently. Structured metadata
-is always committed, and the JSON/CSV reports and ZIP can be downloaded
-as needed. Preview frequency and size affect JPEG work independently of
-the video output width. A zero preview rate disables live preview.
+Live sessions run continuously. Stop Live Analysis interrupts pending capture, joins
+the processing workers, and finalizes the artifacts for the processed frames. A
+connection or read failure is retried within the configured total reconnect budget.
+When that budget is exhausted, the dashboard reports the connection failure and any
+available partial results. `live.open_timeout`, `live.read_timeout`, `live.reconnect_attempts`, and
+`live.fallback_fps` in `configs/pipeline.yaml` control capture. The existing bounded
+pipeline applies backpressure to the live reader. The reader requests one frame at a time
+and does not maintain a separate queue. Buffering and frame drops inside a device, stream,
+or driver are outside the application's statistics. The dashboard keeps the eight most
+recent live job snapshots in memory. Earlier retained exports remain in the local output
+directory.
+
+### Manual webcam validation
+
+1. Connect an authorized webcam and choose index `0`, or the index configured by your OS.
+   Confirm that the camera stays idle before you select **Start Analysis**.
+2. Verify that the status changes to connected, the Analysis preview updates, and
+   the frame counter advances without a planned total.
+3. Select **Stop live analysis**. Verify that processing stops and the camera can be
+   reopened. Start again and verify the frame counter begins a new session.
+4. Verify that a default ZIP has structured outputs and no retained visual artifacts.
+   Try an unused camera index and confirm that the connection fails within the configured
+   retry budget.
+
+## Analysis and output settings
+
+The dashboard uses one analysis workflow. File input retains the configured artifacts
+by default. Live input writes structured results and makes image and video retention
+opt-in through Saved Outputs. Retention choices apply independently of detection,
+tracking, and clothing inference.
+
+Technical Diagnostics shows the effective device and precision for the run, available
+logical CPU resources, and CUDA-visible devices with GPU memory and compute capability.
+Automatic selection checks that the default CUDA device can execute FP32. On a
+recognized CUDA startup or allocation failure, the runner retries model preparation
+on CPU before processing frames. Explicit device requests remain available through
+the runtime configuration. The qualified configuration stays at FP32 on CUDA and CPU.
+Experimental detector FP16 remains an explicit engineering option, subject to the
+compatibility and output-validation requirements in the benchmark record.
+
+Preview resolution, overlay controls, and encoder preferences remain in the runtime
+configuration. Explicit NVENC requires MP4 and a compatible standalone FFmpeg
+executable. Configure its path using `storage.ffmpeg_path`. Existing programmatic
+callers retain their explicit run options.
 
 ## Reading the visualization and metrics
 
 Teal boxes and C identify confirmed anonymous session IDs. Amber boxes and
 P identify pending IDs. Labels display both the anonymous ID (ID) and tracker ID (T).
-The box and current-frame mask switches affect annotated video and preview
+The configured box and current-frame mask switches affect annotated video and preview
 rendering. Mask opacity controls both frame overlays and retained
 segmentation crop images. Retaining those crop images is independent of
 the frame overlay switches. The class colors are stable across frames,
@@ -156,10 +204,10 @@ All weights remain outside Git.
   inferred from runtime success. Evaluate with authorized, manually labeled video.
 - Processing FPS excludes model initialization. It includes decoding and frame processing;
   startup can be slower than subsequent frame processing.
-- The first `max_frames` decoded frames are processed. Constant-rate video is assumed.
-  Detection, tracking and fashion/storage overlap in three threads with two bounded
-  eight-packet queues by default. Live cameras, audio preservation and cross-video galleries
-  are not part of this test dashboard.
+- Files run through decoder EOF. Live capture runs until stopped or the retry budget
+  is exhausted. Detection, tracking and fashion/storage overlap in three threads.
+  Each FIFO holds one waiting packet by default. Backpressure preserves delivered
+  frame order. See [profiling and CUDA qualification](benchmark.md#fp32-cuda-graph-qualification).
 
 ## Runtime configuration
 
@@ -180,7 +228,7 @@ for a run. Other stage settings come from the loaded configuration.
 | `buffer.ttl_seconds` / `buffer.max_pending` | `30.0` / `256` | Incomplete observation expiry and pending-person capacity. |
 | `buffer.min_crop_pixels` / `buffer.min_sharpness` | `64` / `0.0` | Quality eligibility thresholds. |
 | `fashion.enabled` | `true` | One fashion inference per confirmed identity; `false` disables clothing inference while leaving tracking and confirmation active. |
-| `pipeline.queue_size` | `8` | Maximum packets per FIFO in threaded mode. |
+| `pipeline.queue_size` | `1` | Maximum packets per FIFO in threaded mode. |
 | `pipeline.execution_mode` | `threaded` | Three overlapping stages or the same stages executed sequentially for comparison and diagnosis. |
 | `pipeline.preview_max_side` / `pipeline.preview_fps` | `960` / `2.0` | Longest preview side and maximum JPEG publication rate, independently configurable from export size and source FPS. A rate of zero disables live preview. |
 | `pipeline.resource_sample_interval` | `2.0` | Dashboard host/GPU sample interval in seconds. |
@@ -194,9 +242,50 @@ The local model filenames and OSNet architecture remain selectable using the exi
 dashboard command-line flags. The SegFormer checkpoint remains pinned to the documented
 revision. Image retention switches are active; model-name and output directory entries
 remain reference values, with checkpoint and output paths selected by launcher flags.
-Current processing uses FP32 model inference; FP16 is not enabled.
+FP32 is the default. Detector precision also accepts experimental FP16 on CUDA
+devices with compute capability 7.0 or newer. OSNet and SegFormer use FP32.
+CPU and unsupported GPUs use FP32. A runtime error during FP16 prediction triggers
+a fresh FP32 checkpoint load and one retry on the same frame. The report records
+the requested detector precision, effective precision and runtime model dtypes.
 
 ## Local artifacts and access
+
+### Person Explorer
+
+Open **Session History** from the header or below the analysis results. The session
+cards show the recorded status, source type, save time, analyzed count, and processing
+duration when available. Select a session to browse its people in a paged gallery.
+Enter part of an anonymous ID and select a segmentation category to combine the
+filters. An anonymous ID applies only to its own session.
+
+The selected person's overview shows the source crop, indexed parsing mask, and
+segmentation overlay when retained. Use the remaining tabs for semantic regions,
+individual category masks, clothing attributes, source-frame provenance, and stored
+files. The selected tab loads image thumbnails on demand. Open an image for the
+original-resolution viewer. It supports drag or touch scrolling when zoomed, fit to
+screen, actual-size viewing, fullscreen, artifact navigation, and original downloads.
+The viewer shows recorded person, category, and source-frame metadata alongside
+decoded image dimensions. The artifact selector switches among available views from
+the same source frame. **Download person ZIP** packages available files with their session-relative
+paths. The stored-files tab also offers individual downloads.
+
+The active list updates from the dashboard's existing job polling when new confirmed
+people appear. The final manifest can also include unconfirmed observations, which
+may have no retained images. Saved sessions use `persons.json` or an older
+`report.json` if available. Older sessions can show their existing crops, overlays,
+and masks. Indexed parsing masks, extracted regions, and per-observation JSON appear
+when they were saved. Disabled retention and missing files have explicit states.
+
+The explorer discovers session directories directly under the dashboard output root
+on first use. New completed dashboard jobs are indexed automatically. Use
+**Refresh sessions** after copying supported dashboard sessions into the output root.
+The explorer requests paged card metadata from the existing endpoints. Historical
+summary fields are cached by manifest revision. Gallery thumbnails reference the
+selected source frame and report unavailable images when no declared crop or overlay
+is accessible. Indexed mask thumbnails use nearest-neighbor sampling to preserve
+their label values.
+File access uses only paths declared for the selected session and person. The explorer
+rejects traversal and symbolic links in artifact paths.
 
 Uploads are stored under `outputs/dashboard/uploads`. Each run receives an independent
 directory under `outputs/dashboard` containing report.json, persons.json, persons.csv,
@@ -210,8 +299,10 @@ Live preview uses a latest-only JPEG held in memory (960 pixels on the longest s
 by default and at most 2 MiB of encoded data). Preview size and publication rate are
 configurable in the existing analysis controls. The dashboard serves it through the existing authenticated
 `preview.jpg` artifact URL. Status includes `preview_frame`, the zero-based source frame
-of the last successful preview. The browser requests a new image only when that frame
-changes. A slow HTTP reader retains its immutable image while processing continues.
+of the last successful preview. During analysis the browser supplies `?after=N`
+with the most recently displayed frame ID, starting at -1. The server waits up to
+750 ms for a newer snapshot and returns HTTP 204 on timeout. A slow HTTP reader
+retains its immutable image while processing continues.
 If encoding fails, progress displays a warning and the previous preview remains available.
 The request uses the reported version, then reads the actual source frame from
 `X-Preview-Frame`. The browser makes at most one preview request at a time and skips
@@ -221,8 +312,7 @@ status requests. The backend renders and encodes a live preview only when that
 lease is active and the configured wall-clock publication interval has elapsed.
 A hidden or disconnected viewer stops renewing its lease and preview work ceases
 when the lease expires. All analysis frames continue through the ordered pipeline.
-Status polling occurs every 500 ms during visible processing, or at the shorter
-configured preview interval above 2 FPS, every 2.5 seconds in a hidden tab, and
+Status polling occurs every 500 ms during visible processing, every 2.5 seconds in a hidden tab, and
 stops on terminal states. The incremental `gallery_from` query returns only new gallery
 records plus the current status. Refresh starts at offset zero. The original full status
 response remains available without the query.
@@ -243,6 +333,14 @@ local testing tool, not an internet-facing multi-user service. No new dependenci
 external fonts, analytics or remote UI assets are introduced.
 
 ## Validation
+
+To run the Person Explorer checks, use the existing Python test environment and Node's
+built-in test runner. The browser assets remain plain HTML, CSS, and JavaScript.
+
+```powershell
+uv run --no-sync pytest -q -o addopts= tests/unit/test_person_explorer.py tests/unit/test_dashboard.py
+node --test tests/frontend/test_person_explorer.cjs
+```
 
 On 2026-12-17, the full local suite passed 448 tests with two opt-in pretrained tests
 skipped. Ruff lint and format checks passed. New tests cover HTTP session/origin

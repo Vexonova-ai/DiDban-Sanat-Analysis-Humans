@@ -6,6 +6,9 @@ Its objectives are ordered video analysis, source-aligned clothing results, prac
 
 ## Dashboard demo
 
+See the [release-candidate guide](docs/FEATURE_RELEASE.md) for per-person artifacts,
+webcams, authorized streams, Person Explorer, configuration, and validation status.
+
 ![Visual Analysis Mode showing processing metrics and annotated tracks](docs/images/dashboard-demo.jpg)
 
 ![Session gallery showing SegFormer overlays, garment coverage, and source-frame details](docs/images/gallery-demo.jpg)
@@ -49,7 +52,7 @@ flowchart LR
     P --> A
 ```
 
-The job thread consumes tracking packets and owns parsing, persistence and rendering; dedicated detection and tracking threads produce them. Both queues default to eight packets, including frames with zero detections to preserve ordering. The sequential mode uses the same stage functions. Models are reused for compatible runs; tracking, buffer and gallery state are initialized independently per video. The OpenCV live window runs on the calling thread, with its own synchronized display boundary. The browser dashboard uses a loopback-only standard-library HTTP server, incremental gallery updates and a bounded in-memory preview.
+The job thread consumes tracking packets and owns parsing, persistence and rendering; dedicated detection and tracking threads produce them. Both queues default to one waiting packet each, including frames with zero detections to preserve ordering. The sequential mode uses the same stage functions. Models are reused for compatible runs; tracking, buffer and gallery state are initialized independently per video. The OpenCV live window runs on the calling thread, with its own synchronized display boundary. The browser dashboard uses a loopback-only standard-library HTTP server, incremental gallery updates and a bounded in-memory preview.
 
 See [architecture](docs/architecture.md), [data contracts](docs/data_contract.md), and [engineering ownership](docs/module_responsibilities.md).
 
@@ -156,26 +159,20 @@ uv run --no-sync python -m scripts.dashboard
 
 On Windows, `.\start_dashboard.cmd` launches the same application. Open **http://127.0.0.1:8765** in your browser. The service binds to loopback and accepts one processing job at a time.
 
-1. Check model readiness, select or drop a video (maximum 512 MiB), and choose Auto, CPU or CUDA.
-2. Select **Performance Mode**, **Visual Analysis Mode** or **Full Export Mode**. Customize the frame limit (default 300), output width, preview, overlays, encoder and image/upload retention preferences.
-3. Select **Run analysis**. Inspect active tracks, confirmed and analyzed identities, throughput, latency, queue depth and host resources. Switch between original and analysis views. Performance Mode disables visual outputs by default.
-4. Review confirmed-person cards and clothing statistics, then download the ZIP, annotated video or structured files. Use **Cancel analysis** when needed; active native inference must finish before shutdown.
+1. Check model readiness and choose a video file, camera, or authorized network stream.
+2. Select **Start Analysis**. Files process through EOF. Camera and network sessions
+   continue until stopped or the connection cannot recover.
+3. Review previews, confirmed people and clothing results. Choose retention in
+   **Saved Outputs** and download video, structured files, or a result ZIP.
+4. Open **Technical Diagnostics** to see the selected device and precision, hardware
+   availability, and pipeline statistics. The default FP32 workflow checks CUDA and
+   can use CPU when CUDA startup fails.
 
 ```powershell
 uv run --no-sync python -m scripts.dashboard --port 8766 --config configs/pipeline.yaml --output outputs/dashboard
 ```
 
 Dashboard flags: `--port`, `--config`, `--output`, `--detector-weights`, `--reid-weights`, `--reid-model`. Defaults are port 8765, `configs/pipeline.yaml`, `outputs/dashboard`, and the default local checkpoints above. Refresh reconnects to an existing session while the server remains running. Ctrl+C stops the local service. See the [dashboard guide](docs/dashboard.md).
-
-### Processing presets
-
-| Preset | Preview default | Retention and video output |
-| --- | --- | --- |
-| Performance Mode | Off (640 px maximum side if enabled) | Structured results only |
-| Visual Analysis Mode | 4 FPS, 960 px maximum side | Selected crops, overlays and final preview; video and mask files disabled |
-| Full Export Mode | 2 FPS, 960 px maximum side | Crops, overlays, masks, final preview and MP4 with automatic encoder selection |
-
-All three presets discard the server upload copy by default. Inference settings are shared, and individual visual/retention settings can be overridden. Confirmed IDs and clothing statistics are per-session observations. Reflected people and fragmented tracks can increase the anonymous ID count. The dashboard identifies garment regions below the 1% presence threshold in the segmentation details.
 
 ## Standalone CLI
 
@@ -187,27 +184,27 @@ uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --hea
 # Live OpenCV display with GPU selection
 uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --live --device auto
 # Headless annotated WebM export on CUDA
-uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --device cuda --export --format webm --max-frames 300
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --device cuda --export --format webm
 # Annotated MJPG AVI export with live display
 uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --live --export --format avi
 # H.264 MP4 with NVENC when a compatible FFmpeg executable and GPU are available
 uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --device cuda --export --format mp4 --encoder auto
 # Sequential CPU run retaining metadata only
-uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --device cpu --execution-mode sequential --metadata-only --max-frames 300
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --device cpu --execution-mode sequential --metadata-only
 # ByteTrack-only tracking with clothing analysis disabled
 uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --no-reid --no-fashion
 ```
 
-Space pauses/resumes live presentation; Q, Esc, window close or Ctrl+C requests cancellation. Headless runs print progress and aggregate stage timings. Annotated output frames carry person/track IDs and masks on their matching source frame. Rendering is performed for the visual outputs that need it. Output playback uses source FPS without audio. CLI exit codes are 0 (completion or requested frame limit), 130 (cancellation), 2 (invalid arguments/settings), and 1 (runtime failure). A premature decoder end fails the session and can preserve a verified partial export. The report distinguishes ambiguous or inaccurate source frame-count metadata.
+Space pauses/resumes live presentation; Q, Esc, window close or Ctrl+C requests cancellation. Headless runs print progress and aggregate stage timings. Annotated output frames carry person/track IDs and masks on their matching source frame. Rendering is performed for the visual outputs that need it. Output playback uses source FPS without audio. CLI exit codes are 0 (completion), 130 (cancellation), 2 (invalid arguments/settings), and 1 (runtime failure). A premature decoder end fails the session and can preserve a verified partial export. The report distinguishes ambiguous or inaccurate source frame-count metadata.
 
 ### CLI arguments
 
 | Argument | Meaning/default |
 | --- | --- |
-| `video` | Required authorized local video path |
+| `video` | Authorized local video path when using file input |
+| `--camera INDEX`, `--stream [URL]` | Explicit local camera or authorized RTSP, HTTP, or HTTPS input. See [live input usage](docs/cli.md#camera-and-network-streams). |
 | `--live`, `--headless` | Live window or default headless mode |
 | `--device auto\|cpu\|cuda` | Auto selects CUDA if available, otherwise CPU |
-| `--max-frames N` | 1–20,000 when specified; omission processes full input |
 | `--export`, `--no-export` | Annotated video on/off (standalone default off) |
 | `--format webm\|avi\|mp4` | VP8 WebM (configured default), MJPG AVI or H.264 MP4 |
 | `--encoder auto\|software\|nvenc\|opencv` | Format-compatible encoder preference. Auto probes NVENC for MP4 and falls back when possible |
@@ -298,7 +295,7 @@ Edit `configs/pipeline.yaml` or supply `--config`. The runner validates supporte
 | `buffer.ttl_seconds`, `buffer.max_pending` | 30.0, 256 | Incomplete buffer expiry and capacity |
 | `buffer.min_crop_pixels`, `buffer.min_sharpness` | 64, 0.0 | Crop quality eligibility |
 | `fashion.enabled` | true | Parse each confirmed identity once |
-| `pipeline.workers`, `pipeline.queue_size` | 3, 8 | Fixed threaded worker count and bounded FIFO capacity |
+| `pipeline.workers`, `pipeline.queue_size` | 3, 1 | Fixed threaded worker count and bounded FIFO capacity |
 | `pipeline.execution_mode` | threaded | Threaded or sequential processing |
 | `pipeline.preview_max_side`, `preview_fps` | 960, 2.0 | Demand-driven JPEG size and publication rate |
 | `pipeline.resource_sample_interval` | 2.0 | Dashboard resource-monitor sampling interval in seconds |
@@ -357,7 +354,7 @@ The focused commands override the full-suite core coverage gate. Run the full su
 Use authorized sample footage and set image/upload retention according to the demonstration's purpose. For a dashboard screenshot, run Visual Analysis Mode and switch to the Analysis view. Capture the window with Windows Snipping Tool and save it under an ignored directory such as `outputs/demo/`. For a demo video, select Full Export Mode or run the following command using your authorized input and a compatible FFmpeg executable:
 
 ```powershell
-uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --device cuda --export --format mp4 --encoder auto --output-width 1280 --max-frames 300 --output outputs/demo
+uv run --no-sync python -m scripts.analyze_video data/authorized-video.mp4 --device cuda --export --format mp4 --encoder auto --output-width 1280 --output outputs/demo
 ```
 
 Open the verified `annotated.mp4` inside the generated session directory. Inspect the playback, annotations, and any sensitive content before sharing. Keep input videos, screenshots, generated exports and model assets out of Git. Share only appropriately authorized and reviewed material through the project's approved channels.
@@ -379,7 +376,7 @@ Open the verified `annotated.mp4` inside the generated session directory. Inspec
 
 ## Limitations and privacy
 
-This is a local video-analysis research and engineering workspace. Confirmation and appearance association are heuristic. Reflections can be detected as people, and occlusion or track loss can fragment an identity. Real-world accuracy, long-term tracking under occlusion, color quality across lighting and prolonged resource stability require authorized labeled moving-person footage and additional evaluation. The system uses FP32 inference, one clothing result per confirmed identity, constant-rate video assumptions and no preserved audio. Camera capture, periodic clothing refresh and production multi-user serving are outside the current implementation. Queues limit packet counts; actual RAM/VRAM depends on frame/crop sizes and models. Native inference must return for cooperative cancellation; abrupt shutdown or storage failure may leave partial outputs. Inaccurate container metadata can make decoder EOF ambiguous. Hosted CI was not executed in the final validation phase.
+This is a local video-analysis research and engineering workspace. Confirmation and appearance association are heuristic. Reflections can be detected as people, and occlusion or track loss can fragment an identity. Real-world accuracy, long-term tracking under occlusion, color quality across lighting and prolonged resource stability require authorized labeled moving-person footage and additional evaluation. The system uses FP32 inference, one clothing result per confirmed identity, and constant-rate video export without audio. Periodic clothing refresh and production multi-user serving remain open. Queues limit packet counts, with actual RAM and VRAM depending on frame sizes, crop sizes, and models. Native inference must return for cooperative cancellation. Abrupt shutdown or storage failure may leave partial outputs. Inaccurate container metadata can make decoder EOF ambiguous. Hosted CI was not executed in the final validation phase.
 
 Use authorized footage and private output locations. Keep image retention only as needed through dashboard options or `--metadata-only`. Embeddings are held in memory per session. The project excludes facial recognition, persistent cross-video person identification and demographic inference. The local server uses session/Host/Origin checks and approved artifacts; it is intended for loopback use. Never commit inputs, images, embeddings, weights, credentials, personal paths or generated outputs.
 
@@ -388,7 +385,7 @@ Use authorized footage and private output locations. Keep image retention only a
 1. Read [AGENTS.md](AGENTS.md), [data contracts](docs/data_contract.md) and [module responsibilities](docs/module_responsibilities.md). Work from `develop` in a feature branch; the upgrade uses `feature/human-analytics-v2`.
 2. Keep changes scoped to the relevant owner, preserve shared contracts, use professional English and Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`). Contract changes require dedicated review and project leader approval.
 3. Run the tests, Ruff lint, and format checks above. Record validation results and limitations. Keep fakes under tests.
-4. Create a feature PR targeting `develop` through the established review and required CI workflow. `main` is the stable branch. Respect the [Git workflow](docs/git_workflow.md) and [repository permissions](docs/repository_permissions.md); avoid direct protected-branch pushes or policy bypasses. Push/merge only with the applicable authorization.
+4. Open feature PRs into `develop` and release PRs from `develop` into `main`. Follow the required CI and code-owner review process and link the relevant issue or milestone. See the [Git workflow](docs/git_workflow.md) and [repository permissions](docs/repository_permissions.md).
 
 The original nine upgrade phases and subsequent five performance optimization phases are tracked in [UPGRADE_PLAN.md](docs/UPGRADE_PLAN.md), [PROGRESS.md](docs/PROGRESS.md) and [PERFORMANCE_OPTIMIZATION.md](docs/PERFORMANCE_OPTIMIZATION.md).
 
